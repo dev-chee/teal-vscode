@@ -41,11 +41,11 @@ async function fetchRelease(release: string, signal?: AbortSignal): Promise<Rele
     return info;
 }
 
-async function extractArchive(archive: string, destination: string): Promise<void> {
+async function extractArchive(archive: string, destination: string, target: ManagedToolchainTarget): Promise<void> {
     const listed = await execFileAsync('tar', ['-tf', archive], { maxBuffer: 4 * 1024 * 1024 });
     const types = await execFileAsync('tar', ['-tvf', archive], { maxBuffer: 4 * 1024 * 1024 });
     validateToolchainArchiveTypes(types.stdout);
-    validateArchiveListing(listed.stdout);
+    validateArchiveListing(listed.stdout, target);
     await execFileAsync('tar', ['-xf', archive, '-C', destination], { maxBuffer: 4 * 1024 * 1024 });
 }
 
@@ -202,7 +202,7 @@ async function installLocked(
         });
         const extracted = path.join(staging, 'contents');
         await mkdir(extracted, { recursive: true });
-        await extractArchive(archivePath, extracted);
+        await extractArchive(archivePath, extracted, target);
         const toolchainRoot = await findToolchainRoot(extracted);
         if (!toolchainRoot) throw new Error(`The downloaded release did not contain a complete Teal toolchain (${toolNames.join(', ')}).`);
         // 完成与 CI 相同的分发校验后，才允许替换目录和发布 current.json。

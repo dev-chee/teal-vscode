@@ -10,6 +10,57 @@ import { archiveName, targets } from './toolchain-release.mjs';
 import { validateToolchainArchiveListing, validateToolchainArchiveTypes, verifyToolchainDistribution } from '../src/toolchainDistributionCore.cjs';
 import { writeRuntimeFixture } from '../tests/helpers/toolchainFixture.cjs';
 
+const validateLinuxListing = listing => validateToolchainArchiveListing(listing, 'linux-x64');
+
+const linuxDesktopFiles = ['desktop/install.sh', 'desktop/teal-terminal', 'desktop/io.funplus.teal.desktop.in',
+    ...[16, 32, 48, 64, 128, 256].map(size => `desktop/icons/teal-${size}.png`)];
+const macDesktopFiles = ['Teal.app/Contents/MacOS/teal', 'Teal.app/Contents/MacOS/teal-launcher',
+    'Teal.app/Contents/Info.plist', 'Teal.app/Contents/Resources/Teal.command',
+    'Teal.app/Contents/Resources/AppIcon.icns', 'Teal.app/Contents/_CodeSignature/CodeResources'];
+
+test('archive listing requires a complete desktop entry for the selected target', () => {
+    for (const [target, files] of [['linux-armhf', linuxDesktopFiles], ['alpine-arm64', linuxDesktopFiles],
+        ['darwin-arm64', macDesktopFiles]]) {
+        const listing = entries => ['bundle', 'bundle/teal', ...entries.map(name => `bundle/${name}`)].join('\n');
+        assert.doesNotThrow(() => validateToolchainArchiveListing(listing(files), target));
+        assert.throws(() => validateToolchainArchiveListing(listing(files.slice(1)), target), /Incomplete desktop/);
+        assert.throws(() => validateToolchainArchiveListing(listing([...files, `${files[0]}.bak`]), target), /Unexpected distribution/);
+        assert.throws(() => validateToolchainArchiveListing(listing(files), 'win32-x64'), /Unexpected distribution/);
+    }
+});
+
+test('an installed macOS desktop entry requires the matching runtime and executable launchers', async t => {
+    const root = await mkdtemp(path.join(tmpdir(), 'teal-desktop-release-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const files = [];
+    const add = async (file, contents) => {
+        const full = path.join(root, file);
+        await mkdir(path.dirname(full), { recursive: true });
+        await writeFile(full, contents, { mode: 0o755 });
+        files.push({ path: file, size: Buffer.byteLength(contents), sha256: createHash('sha256').update(contents).digest('hex') });
+    };
+    await add('teal', 'fixture');
+    await add('toolchain.json', '{}');
+    await writeRuntimeFixture(root, files);
+    for (const { path: name } of files.filter(entry => entry.path.startsWith('runtime/'))) {
+        await add(`Teal.app/Contents/Resources/${name}`, await readFile(path.join(root, name)));
+    }
+    for (const file of macDesktopFiles) await add(file, 'fixture');
+    const save = () => writeFile(path.join(root, 'manifest.json'), JSON.stringify({ formatVersion: 1, files }));
+    await save();
+    assert.equal(await verifyToolchainDistribution(root, 'darwin-x64'), await realpath(root));
+    await assert.rejects(verifyToolchainDistribution(root, 'linux-x64'), /Invalid distribution path/);
+    if (process.platform !== 'win32') {
+        await chmod(path.join(root, macDesktopFiles[1]), 0o644);
+        await assert.rejects(verifyToolchainDistribution(root, 'darwin-x64'), { code: 'EACCES' });
+        await chmod(path.join(root, macDesktopFiles[1]), 0o755);
+    }
+    const mirror = files.find(file => file.path.startsWith('Teal.app/Contents/Resources/runtime/'));
+    mirror.sha256 = '0'.repeat(64);
+    await save();
+    await assert.rejects(verifyToolchainDistribution(root, 'darwin-x64'), /application runtime differs/);
+});
+
 test('Teal 0.3 standard library interfaces are verified without the legacy builtins path', async t => {
     const root = await mkdtemp(path.join(tmpdir(), 'teal-runtime-layout-'));
     t.after(() => rm(root, { recursive: true, force: true }));
@@ -47,8 +98,8 @@ test('archive listings accept Rust tar directory entries without trailing slashe
     const entries = [root, `${root}/teal`, `${root}/manifest.json`, `${root}/runtime`,
         `${root}/runtime/packages`, `${root}/runtime/packages/std`,
         `${root}/runtime/packages/std/src`, `${root}/runtime/packages/std/src/ui.tl`];
-    assert.doesNotThrow(() => validateToolchainArchiveListing(entries.join('\n')));
-    assert.doesNotThrow(() => validateToolchainArchiveListing(entries.reverse().join('\n')));
+    assert.doesNotThrow(() => validateLinuxListing(entries.join('\n')));
+    assert.doesNotThrow(() => validateLinuxListing(entries.reverse().join('\n')));
 });
 
 test('inferred archive directories preserve path, root, duplicate and layout restrictions', () => {
@@ -57,18 +108,18 @@ test('inferred archive directories preserve path, root, duplicate and layout res
         'other/runtime/source.tl', 'bundle/compiler\nbundle/compiler/source.tl',
         'bundle/runtime/../source.tl', 'bundle/runtime/.cache/source.tl',
         'bundle/runtime/target/source.tl', '/outside/source.tl', '../outside/source.tl']) {
-        assert.throws(() => validateToolchainArchiveListing(valid + extra));
+        assert.throws(() => validateLinuxListing(valid + extra));
     }
-    assert.throws(() => validateToolchainArchiveListing(''), /Empty distribution archive/);
-    assert.throws(() => validateToolchainArchiveListing('bundle'), /Unexpected distribution archive entry/);
+    assert.throws(() => validateLinuxListing(''), /Empty distribution archive/);
+    assert.throws(() => validateLinuxListing('bundle'), /Unexpected distribution archive entry/);
 });
 
 test('archive listings allow runtime Teal sources and reject implementation files and links', () => {
     const valid = 'bundle/\nbundle/teal\nbundle/runtime/\nbundle/runtime/packages/\nbundle/runtime/packages/std/src/ui.tl\n';
-    assert.doesNotThrow(() => validateToolchainArchiveListing(valid));
+    assert.doesNotThrow(() => validateLinuxListing(valid));
     for (const file of ['compiler.rs', 'runtime/compiler.rs', 'runtime/build.py', 'runtime/Cargo.toml',
         'runtime/.git/config.toml', 'runtime/../source.tl', 'runtime/target/source.tl']) {
-        assert.throws(() => validateToolchainArchiveListing(`${valid}bundle/${file}\n`));
+        assert.throws(() => validateLinuxListing(`${valid}bundle/${file}\n`));
     }
     assert.doesNotThrow(() => validateToolchainArchiveTypes('drwxr-xr-x root\n-rw-r--r-- root/runtime/source.tl\n'));
     for (const type of ['l', 'h', 'b', 'c', 'p']) {

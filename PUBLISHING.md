@@ -19,6 +19,10 @@
 
 当前发布配置锁定上游 `toolchain-v0.3.0`。发布下一版工具链时，在 `.gitlab/release.yml` 更新 `TEAL_SOURCE_TAG`。未配置标签时，从 `TEAL_SOURCE_REF` 选择最新成功的构建。
 
+切换到包含桌面入口的 Teal 归档前，扩展的下载器与 VSIX 打包器应一起通过新布局验收。macOS 只接受登记的
+`Teal.app` 文件及与根目录一致的运行资源，Linux 和 Alpine 只接受完整的 `desktop/` 启动资源。旧布局仍可
+用于已固定的上游版本。扩展启动 LSP 和 DAP 时继续调用归档根目录的工具链。
+
 | 变量 | 默认值 | 用途 |
 | --- | --- | --- |
 | `TEAL_SOURCE_PROJECT` | `public-platform/teal-ai/teal` | Teal GitLab 项目完整路径 |

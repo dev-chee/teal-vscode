@@ -19,7 +19,7 @@ let publicationAttempted = false;
 try {
     const archive = path.join(staging, name);
     const archiveSha256 = await api.download(route, archive);
-    validateToolchainArchiveListing((await exec('tar', ['-tf', archive], { maxBuffer: 4 * 1024 * 1024 })).stdout);
+    validateToolchainArchiveListing((await exec('tar', ['-tf', archive], { maxBuffer: 4 * 1024 * 1024 })).stdout, target);
     validateToolchainArchiveTypes((await exec('tar', ['-tvf', archive], { maxBuffer: 4 * 1024 * 1024 })).stdout);
     const extracted = path.join(staging, 'contents');
     await mkdir(extracted);

@@ -36,6 +36,6 @@ export function validateAssetUrl(url: string): void {
     validateUrl(url);
 }
 
-export function validateArchiveListing(listing: string): void {
-    validateToolchainArchiveListing(listing);
+export function validateArchiveListing(listing: string, target: ManagedToolchainTarget): void {
+    validateToolchainArchiveListing(listing, target);
 }

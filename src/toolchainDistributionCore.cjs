@@ -17,6 +17,44 @@ const standardLibraryLayouts = [
 const validationConcurrency = 16;
 const hashingConcurrency = 8;
 
+const macRuntime = 'Teal.app/Contents/Resources/runtime/';
+const macTicket = 'Teal.app/Contents/CodeResources';
+const macExecutables = ['Teal.app/Contents/MacOS/teal', 'Teal.app/Contents/MacOS/teal-launcher',
+    'Teal.app/Contents/Resources/Teal.command'];
+const linuxExecutables = ['desktop/install.sh', 'desktop/teal-terminal'];
+
+/** 返回目标的桌面正文清单。新发行的桌面入口必须完整，旧发行继续使用原布局。 */
+function desktopLayout(target) {
+    const mac = target.startsWith('darwin-');
+    const linux = target.startsWith('linux-') || target.startsWith('alpine-');
+    const executables = new Set(mac ? macExecutables : linux ? linuxExecutables : []);
+    const required = new Set(executables);
+    if (mac) {
+        required.add('Teal.app/Contents/Info.plist');
+        required.add('Teal.app/Contents/Resources/AppIcon.icns');
+        required.add('Teal.app/Contents/_CodeSignature/CodeResources');
+    }
+    if (linux) {
+        required.add('desktop/io.funplus.teal.desktop.in');
+        for (const size of [16, 32, 48, 64, 128, 256]) required.add(`desktop/icons/teal-${size}.png`);
+    }
+    return { mac, required, executables, directory: mac ? 'Teal.app' : linux ? 'desktop' : undefined };
+}
+
+function allowedDesktopFile(name, layout) {
+    return layout.required.has(name) || layout.mac && (name === macTicket || name.startsWith(macRuntime)
+        && allowedRuntimeFile(`runtime/${name.slice(macRuntime.length)}`));
+}
+
+function allowedDesktopDirectory(name, layout) {
+    return [...layout.required].some(file => file.startsWith(`${name}/`))
+        || layout.mac && (name === macRuntime.slice(0, -1) || name.startsWith(macRuntime));
+}
+
+function requireDesktopFiles(files, layout) {
+    if ([...layout.required].some(name => !files.has(name))) throw new Error('Incomplete desktop distribution.');
+}
+
 async function mapLimit(values, limit, action) {
     const output = new Array(values.length);
     let next = 0;
@@ -59,8 +97,11 @@ function validateToolchainArchiveTypes(listing) {
 }
 
 /** 解压前检查整个归档，连分发根目录外的源码和重复条目也不得放行。 */
-function validateToolchainArchiveListing(listing) {
-    const allowed = new Set([...tools, ...tools.map(tool => `${tool}.exe`), 'toolchain.json', 'manifest.json']);
+function validateToolchainArchiveListing(listing, target) {
+    if (!Object.hasOwn(distribution.targets, target)) throw new Error(`Unsupported target: ${target}`);
+    const layout = desktopLayout(target);
+    const suffix = target.startsWith('win32-') ? '.exe' : '';
+    const allowed = new Set([...tools.map(tool => tool + suffix), 'toolchain.json', 'manifest.json']);
     const entries = listing.split(/\r?\n/).filter(Boolean);
     // Rust tar 的目录名不带末尾 /；从子条目收集父目录，不依赖归档条目顺序。
     const directories = new Set();
@@ -69,6 +110,8 @@ function validateToolchainArchiveListing(listing) {
         for (let index = 1; index < parts.length; index++) directories.add(parts.slice(0, index).join('/'));
     }
     const seen = new Set();
+    const files = new Set();
+    let foundDesktop = false;
     let root;
     for (const entry of entries) {
         const parts = entry.replace(/\/$/, '').split('/');
@@ -80,20 +123,25 @@ function validateToolchainArchiveListing(listing) {
         const relative = parts.slice(1).join('/');
         const directory = entry.endsWith('/') || directories.has(name);
         const allowedEntry = parts.length === 1 ? directory : directory
-            ? parts[1] === 'runtime' : allowed.has(relative) || allowedRuntimeFile(relative);
+            ? parts[1] === 'runtime' || allowedDesktopDirectory(relative, layout)
+            : allowed.has(relative) || allowedRuntimeFile(relative) || allowedDesktopFile(relative, layout);
         if (parts[0] !== root || seen.has(name)
             || !allowedEntry) {
             throw new Error(`Unexpected distribution archive entry: ${entry}`);
         }
         seen.add(name);
+        if (parts.length > 1 && parts[1] === layout.directory) foundDesktop = true;
+        if (!directory) files.add(relative);
     }
     if (!seen.size) throw new Error('Empty distribution archive.');
+    if (foundDesktop) requireDesktopFiles(files, layout);
 }
 
 async function verifyToolchainDistribution(directory, target) {
     if (!Object.hasOwn(distribution.targets, target)) throw new Error(`Unsupported target: ${target}`);
     const root = await realpath(directory);
     const windows = target.startsWith('win32-');
+    const layout = desktopLayout(target);
     for (const tool of tools) {
         const file = path.join(root, tool + (windows ? '.exe' : ''));
         const info = await lstat(file);
@@ -109,22 +157,41 @@ async function verifyToolchainDistribution(directory, target) {
     if (manifest?.formatVersion !== 1 || !Array.isArray(manifest.files) || !manifest.files.length) {
         throw new Error('Missing or invalid distribution manifest.');
     }
-    const seen = new Set();
+    const seen = new Map();
     const directories = new Set();
     for (const file of manifest.files) {
         // 同一清单保护工具和外置运行脚本，不允许借 runtime 路径附带宿主实现。
-        if (typeof file?.path !== 'string' || (!allowed.has(file.path) && !allowedRuntimeFile(file.path)) || seen.has(file.path)) {
+        if (typeof file?.path !== 'string' || (!allowed.has(file.path) && !allowedRuntimeFile(file.path)
+            && !allowedDesktopFile(file.path, layout)) || seen.has(file.path)) {
             throw new Error(`Invalid distribution path: ${file?.path}`);
         }
-        seen.add(file.path);
-        if (!Number.isSafeInteger(file.size) || file.size < 0 || (!file.size && allowed.has(file.path)) || typeof file.sha256 !== 'string' || !/^[a-f\d]{64}$/i.test(file.sha256)) {
+        seen.set(file.path, file);
+        if (!Number.isSafeInteger(file.size) || file.size < 0 || (!file.size && (allowed.has(file.path)
+            || layout.required.has(file.path) || file.path === macTicket))
+            || typeof file.sha256 !== 'string' || !/^[a-f\d]{64}$/i.test(file.sha256)) {
             throw new Error(`Invalid distribution metadata: ${file.path}`);
         }
         const parts = file.path.split('/');
         for (let index = 1; index < parts.length; index++) directories.add(parts.slice(0, index).join('/'));
     }
+    if ([...seen.keys()].some(name => allowedDesktopFile(name, layout))) {
+        requireDesktopFiles(seen, layout);
+        if (layout.mac) {
+            for (const [name, entry] of seen) {
+                const mirror = name.startsWith('runtime/') ? `${macRuntime}${name.slice('runtime/'.length)}`
+                    : name.startsWith(macRuntime) ? `runtime/${name.slice(macRuntime.length)}` : undefined;
+                if (mirror === undefined) continue;
+                const match = seen.get(mirror);
+                if (match?.size !== entry.size || match.sha256.toLowerCase() !== entry.sha256.toLowerCase()) {
+                    throw new Error(`macOS application runtime differs: ${name}`);
+                }
+            }
+        }
+    }
     await mapLimit(manifest.files, validationConcurrency, async file => {
-        if (!(await lstat(path.join(root, file.path))).isFile()) throw new Error(`Invalid distribution file: ${file.path}`);
+        const full = path.join(root, file.path);
+        if (!(await lstat(full)).isFile()) throw new Error(`Invalid distribution file: ${file.path}`);
+        if (layout.executables.has(file.path)) await access(full, constants.X_OK);
     });
     const actual = new Set();
     async function visit(directory, relative = '') {
@@ -142,12 +209,12 @@ async function verifyToolchainDistribution(directory, target) {
         }
     }
     await visit(root);
-    if (actual.size !== seen.size + 1 || [...seen].some(name => !actual.has(name))) {
+    if (actual.size !== seen.size + 1 || [...seen.keys()].some(name => !actual.has(name))) {
         throw new Error('Missing distribution files.');
     }
     if (requiredRuntime.some(name => !seen.has(name))
         || !standardLibraryLayouts.some(layout => layout.every(name => seen.has(name)))
-        || ![...seen].some(name => name.startsWith('runtime/packages/') && name.endsWith('.tl'))) {
+        || ![...seen.keys()].some(name => name.startsWith('runtime/packages/') && name.endsWith('.tl'))) {
         throw new Error('Missing runtime resources or Teal sources.');
     }
     await mapLimit(manifest.files, hashingConcurrency, async file => {

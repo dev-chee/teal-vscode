@@ -38,7 +38,7 @@ if (values.resolve) {
         const listing = await exec('tar', ['-tf', archive], { maxBuffer: 4 * 1024 * 1024 });
         const types = await exec('tar', ['-tvf', archive], { maxBuffer: 4 * 1024 * 1024 });
         validateToolchainArchiveTypes(types.stdout);
-        validateToolchainArchiveListing(listing.stdout);
+        validateToolchainArchiveListing(listing.stdout, target);
         const extracted = path.join(verification, 'contents');
         await mkdir(extracted);
         await exec('tar', ['-xf', archive, '-C', extracted], { maxBuffer: 4 * 1024 * 1024 });
