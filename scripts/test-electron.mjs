@@ -33,6 +33,8 @@ if (!process.env.TEAL_TEST_EXTENSION_PATH && extensionDevelopmentPath !== projec
 await runTests({
   vscodeExecutablePath: process.env.VSCODE_EXECUTABLE_PATH,
   cachePath: process.env.TEAL_VSCODE_TEST_CACHE,
+  // CDN 下载有时会暂停，尤其是 macOS 大归档。只延长下载空闲超时。
+  timeout: 120_000,
   extensionDevelopmentPath,
   extensionTestsPath,
   extensionTestsEnv: { TEAL_TEST_STORAGE_DIR: path.join(profile, 'User', 'globalStorage', 'dev-chee.teal-vscode') },
