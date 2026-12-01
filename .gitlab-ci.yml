@@ -1,50 +1,74 @@
-# 一次性终止经过核对的旧发布流水线。
+# release 分支构建成功后自动打 tag；tag 不触发第二次发布流水线。
+include:
+  - local: .gitlab/common.yml
+
 workflow:
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "release" && $CI_COMMIT_TITLE == "Cancel stalled VS Code 0.3.0 release pipeline"'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^release(\/|$)/'
     - when: never
 
-stages: [maintenance]
+stages: [verify, build]
 
-variables:
-  TEAL_RUNNER_TAG_MACOS: macos
+.ci_rules:
+  rules: &ci_rules
+    - &merge_request_rule
+      if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes: &ci_paths
+        - .gitlab-ci.yml
+        - .gitlab/**
+        - .vscodeignore
+        - package.json
+        - pnpm-lock.yaml
+        - tsconfig*.json
+        - eslint.config.mjs
+        - language-configuration.json
+        - syntaxes/**
+        - snippets/**
+        - src/**
+        - scripts/**
+        - tests/**
+    - &default_branch_rule
+      if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      changes: *ci_paths
+    - when: never
 
-cancel_superseded_release:
-  stage: maintenance
-  tags: [$TEAL_RUNNER_TAG_MACOS]
-  timeout: 10m
-  environment:
-    name: marketplace
-  before_script:
-    - source scripts/ci-node.sh
+verify:
+  extends: .linux_job
+  stage: verify
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^release(\/|$)/'
+    - *merge_request_rule
+    - *default_branch_rule
+    - when: never
   script:
-    - |
-      node --input-type=module <<'NODE'
-      import { gitlabApi } from './scripts/gitlab-api.mjs';
-      const base = 'https://gitlab-ee.funplus.io/api/v4';
-      if (process.env.CI_API_V4_URL !== base || process.env.CI_PROJECT_ID !== '3622') {
-          throw new Error('Unexpected project for pipeline cancellation.');
-      }
-      const api = gitlabApi(base, process.env.GITLAB_RELEASE_TOKEN);
-      const project = 'projects/3622';
-      const sha = '5a07aff5263c15c0ea579565f572e08145248b31';
-      if (await api.request(project + '/repository/tags/v0.3.0', { optional: true })) {
-          throw new Error('The old pipeline already published a tag.');
-      }
-      const jobs = await api.list(project + '/pipelines/71218/jobs');
-      if (!jobs.some(job => job.id === 253031 && job.status === 'failed')
-          || !jobs.some(job => job.id === 253033 && ['created', 'skipped', 'canceled'].includes(job.status))) {
-          throw new Error('The old pipeline no longer matches the failed unpublished run.');
-      }
-      for (const id of [71218, 71217]) {
-          const route = project + '/pipelines/' + id;
-          const pipeline = await api.request(route);
-          if (pipeline.id !== id || pipeline.sha !== sha || pipeline.ref !== 'release'
-              || pipeline.status === 'success') throw new Error('Unexpected superseded pipeline identity.');
-          if (!['failed', 'canceled'].includes(pipeline.status)) {
-              const canceled = await api.request(route + '/cancel', { method: 'POST' });
-              if (canceled.id !== id) throw new Error('Unexpected cancellation response.');
-              console.log('Cancellation requested for pipeline ' + id + ': ' + canceled.status);
-          }
-      }
-      NODE
+    - pnpm run typecheck
+    - pnpm run lint
+    - pnpm run test:unit
+
+build_vsix:
+  extends: .linux_job
+  stage: build
+  needs: [verify]
+  rules: *ci_rules
+  script:
+    - pnpm run package:all
+  artifacts:
+    name: 'teal-vscode-$CI_COMMIT_REF_SLUG'
+    expire_in: 30 days
+    paths: [target/*.vsix]
+
+# 锁覆盖整个子流水线；只锁发布 job 会让并发构建选择相同的新版本。
+release:
+  stage: build
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^release(\/|$)/'
+    - when: never
+  resource_group: vscode-release
+  trigger:
+    include:
+      - local: .gitlab/release.yml
+    strategy: depend
+    forward:
+      pipeline_variables: true
