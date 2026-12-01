@@ -45,3 +45,9 @@ await runTests({
     '--extensions-dir', path.join(temporaryDirectory, `teal-vscode-${process.pid}`),
   ],
 });
+
+if (process.platform === 'linux' && !process.env.VSCODE_EXECUTABLE_PATH) {
+  // 下载重试后，test-electron 可能遗留等待输入的 tar 子进程。宿主已成功退出时结束此启动器并关闭管道。
+  await Promise.all([process.stdout, process.stderr].map(stream => new Promise(resolve => stream.write('', resolve))));
+  process.exit(0);
+}
