@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import test from 'node:test';
 import { gitlabApi } from './gitlab-api.mjs';
-import { ensureReleaseTag, nextVersion, prepareRelease, resolveSourceBuild, sourceArchive, validateReleasePlan } from './gitlab-release-core.mjs';
+import { ensureGitLabRelease, ensureReleaseTag, nextVersion, prepareRelease, resolveSourceBuild, sourceArchive, validateReleasePlan } from './gitlab-release-core.mjs';
 import { targets } from './toolchain-release.mjs';
 import { stageBundledToolchain } from './bundled-toolchain.mjs';
 import { readToolchainIdentity } from '../src/toolchainDistributionCore.cjs';
@@ -34,10 +34,13 @@ function sourceApi() {
     } };
 }
 
-test('release patch increments from the last tag, avoids occupied versions, and uses the manifest only initially', () => {
+test('release increments patch, honors the manifest version floor, and avoids occupied tags', () => {
     assert.equal(nextVersion(undefined, '0.1.8'), '0.1.8');
     assert.equal(nextVersion('v1.2.3', '0.1.8'), '1.2.4');
     assert.equal(nextVersion('v1.2.3', '0.1.8', ['v1.2.4', 'v1.2.5']), '1.2.6');
+    assert.equal(nextVersion('v0.2.2', '0.3.0', ['v0.2.2']), '0.3.0');
+    assert.equal(nextVersion('v0.3.0', '0.3.0', ['v0.3.0']), '0.3.1');
+    assert.equal(nextVersion('v0.2.2', '0.3.0', ['v0.3.0']), '0.3.1');
     for (const value of ['vlatest', 'v01.2.3', 'v1.2.3-beta']) assert.throws(() => nextVersion(value, '0.1.8'));
 });
 
@@ -168,6 +171,49 @@ test('a stale prepared version cannot create a lower tag after another branch ha
     } };
     await assert.rejects(ensureReleaseTag(api, plan()), /greater than all existing stable tags/);
     assert.equal(writes, 0);
+});
+
+test('GitLab Release pins nine VSIX downloads and recovers a lost create response', async () => {
+    const release = plan();
+    const { sha, tag, pipelineId } = release.extension;
+    const packages = targets.map(target => path.join('target', `teal-vscode-1.2.4-${target}.vsix`));
+    const jobs = targets.map((target, index) => ({
+        name: `build_release_${target.replaceAll('-', '_')}`, id: 2000 + index, status: 'success',
+        pipeline: { id: pipelineId }, commit: { id: sha }, artifacts_file: { filename: 'artifacts.zip' },
+    }));
+    let posts = 0;
+    let current;
+    const api = {
+        async list(route) {
+            assert.equal(route, 'projects/42/pipelines/234/jobs?scope[]=success');
+            return jobs;
+        },
+        async request(route, options) {
+            if (options.method !== 'POST') {
+                assert.equal(route, `projects/42/releases/${tag}`);
+                return current;
+            }
+            assert.equal(route, 'projects/42/releases');
+            assert.equal(options.body.tag_name, tag);
+            assert.equal(Object.hasOwn(options.body, 'ref'), false);
+            posts++;
+            current = { ...options.body, commit: { id: sha } };
+            throw new Error('response lost after creating Release');
+        },
+    };
+    await ensureGitLabRelease(api, release, packages);
+    assert.deepEqual(current.assets.links, packages.map((file, index) => ({
+        name: path.basename(file),
+        url: `${apiUrl}/projects/42/jobs/${2000 + index}/artifacts/target/${path.basename(file)}`,
+        link_type: 'package',
+    })));
+    await ensureGitLabRelease(api, release, packages);
+    assert.equal(posts, 1);
+    current.assets.links.pop();
+    await assert.rejects(ensureGitLabRelease(api, release, packages), /links do not match/);
+    jobs[0].commit.id = sourceSha;
+    await assert.rejects(ensureGitLabRelease(api, release, packages), /lacks a valid win32-x64/);
+    assert.equal(posts, 1);
 });
 
 test('GitLab artifact redirects never send the API token to object storage and streamed bytes retain a digest', async () => {

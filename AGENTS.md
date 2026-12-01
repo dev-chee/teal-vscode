@@ -3,7 +3,7 @@
 发布配置、Runner 和凭据要求见 [PUBLISHING.md](PUBLISHING.md)。GitLab 远端为 `funplus`，GitHub 远端为 `origin`。
 
 1. 发布前核对 GitLab 上的 `main`、`release` 和稳定版本标签。确认 [.gitlab/release.yml](.gitlab/release.yml) 的 `TEAL_SOURCE_TAG` 指向本次要内置的上游 Teal 发布，且该发布记录了同一源码提交和流水线的九个平台制品。
-2. 核对用户要求的扩展版本与 [CI 版本分配逻辑](scripts/gitlab-release-core.mjs)。首次发布使用 `package.json.version`，后续发布按 GitLab 上的稳定标签递增 patch。显式指定版本时，先确认版本分配逻辑会生成该版本，并更新对应的变更日志。
+2. 核对用户要求的扩展版本与 [CI 版本分配逻辑](scripts/gitlab-release-core.mjs)。首次发布使用 `package.json.version`，后续发布按 GitLab 上的稳定标签递增 patch。显式升版时更新 `package.json.version` 和变更日志，并核对此下限及已有标签会生成所需版本。
 3. 正式发布时，将准备好的提交推送到 GitLab 的 `release`。推送会触发父流水线及发布子流水线，由 CI 创建标注标签并上架。
 
    ```powershell

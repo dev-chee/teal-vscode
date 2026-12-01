@@ -93,6 +93,37 @@ test('Teal 0.3 standard library interfaces are verified without the legacy built
     await assert.rejects(verifyToolchainDistribution(root, target), /Distribution digest mismatch/);
 });
 
+test('Teal 0.4 native standard library ships the generated interfaces without implementation source', async t => {
+    const root = await mkdtemp(path.join(tmpdir(), 'teal-native-std-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const content = 'fixture executable';
+    await writeFile(path.join(root, 'teal.exe'), content);
+    await writeFile(path.join(root, 'toolchain.json'), '{}');
+    const files = ['teal.exe', 'toolchain.json'].map((file, index) => {
+        const data = index ? '{}' : content;
+        return { path: file, size: Buffer.byteLength(data), sha256: createHash('sha256').update(data).digest('hex') };
+    });
+    const manifest = 'name = "std"\nversion = "72.0.0"\nedition = "2026"\n[target]\nkind = "lib"\npath = "lib.tl"\n';
+    const interfaces = {
+        'runtime/packages/std/src/builtin.tli': 'builtin global {}\n',
+        'runtime/packages/std/src/host.tli': 'host interface\n',
+        'runtime/packages/std/src/agentic.tli': 'agentic interface\n',
+    };
+    await writeRuntimeFixture(root, files, { 'runtime/packages/std/package.toml': manifest, ...interfaces });
+    const omitted = ['runtime/packages/std/builtins.tli', 'runtime/packages/std/src/ui.tl'];
+    for (const file of omitted) await rm(path.join(root, file));
+    const entries = files.filter(file => !omitted.includes(file.path));
+    const save = recorded => writeFile(path.join(root, 'manifest.json'), JSON.stringify({ formatVersion: 1, files: recorded }));
+    await save(entries);
+    assert.equal(await verifyToolchainDistribution(root, 'win32-x64'), await realpath(root));
+    for (const [file, source] of Object.entries(interfaces)) {
+        await rm(path.join(root, file));
+        await save(entries.filter(entry => entry.path !== file));
+        await assert.rejects(verifyToolchainDistribution(root, 'win32-x64'), /Missing runtime resources/);
+        await writeFile(path.join(root, file), source);
+    }
+});
+
 test('archive listings accept Rust tar directory entries without trailing slashes', () => {
     const root = 'teal-0.1.2-x86_64-unknown-linux-musl';
     const entries = [root, `${root}/teal`, `${root}/manifest.json`, `${root}/runtime`,

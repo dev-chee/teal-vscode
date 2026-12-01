@@ -11,7 +11,7 @@ stages: [prepare, build, publish]
 variables:
   # 最近版本标签和同一提交的已发布标签都需要完整历史。
   GIT_DEPTH: '0'
-  TEAL_SOURCE_TAG: toolchain-v0.3.0
+  TEAL_SOURCE_TAG: toolchain-v0.4.1
 
 prepare_release:
   extends: .linux_job
@@ -152,4 +152,5 @@ publish_marketplace:
     - node scripts/gitlab-release.mjs apply-version
     - node scripts/check-marketplace-release.mjs
     - node scripts/gitlab-release.mjs tag
+    - node scripts/gitlab-release.mjs release
     - node scripts/publish.mjs

@@ -23,7 +23,7 @@ test('CLI receives generated run arguments, Unicode arguments and synchronous te
     try {
         assert.deepEqual(Object.keys((await resolveToolchain(toolchain)).tools), ['teal']);
         const program = path.join(root, '中文 with spaces.tl');
-        await writeFile(program, 'task main() -> i32 { let args = argv(); if args[0] != "a b" { exit(17); } if args[1] != "中文" { exit(19); } if input() != "stdin value" { exit(18); } return 0; }\n');
+        await writeFile(program, 'use std::system;\ntask main() -> i32 { let args = system::args(); if args[0] != "a b" { exit(17); } if args[1] != "中文" { exit(19); } if input() != "stdin value" { exit(18); } return 0; }\n');
         await writeFile(path.join(root, 'permissions.toml'), '[permissions]\nrules = []\n');
         const result = spawnSync(teal, runArguments(program, ['--tier', 'hosted', '--permission-file', 'permissions.toml'], ['a b', '中文']), { cwd: root, input: 'stdin value\n', encoding: 'utf8', timeout: Number(process.env.TEAL_TEST_TIMEOUT_MS ?? 20_000) });
         assert.ifError(result.error);
@@ -36,7 +36,7 @@ test('session coordination refreshes a real parent LSP after saving a nested dep
     const peers: Array<{ group: LanguageGroup; peer: ProtocolPeer }> = [];
     const errors: unknown[] = [];
     await mkdir(path.join(root, 'src/child'), { recursive: true });
-    await writeFile(path.join(root, 'package.toml'), 'format = 11\nname = "lsp-integration"\nversion = "1.0.0"\nlanguage_edition = "2026"\n[target]\nkind = "bin"\npath = "main.tl"\n[dependencies]\nstd = { builtin = true }\n');
+    await writeFile(path.join(root, 'package.toml'), 'name = "lsp-integration"\nversion = "1.0.0"\nedition = "2026"\n[target]\nkind = "bin"\npath = "main.tl"\n');
     const main = document(path.join(root, 'src/main.tl'));
     const lib = document(path.join(root, 'src/child/lib.tl'));
     await writeFile(main.path, 'mod child { pub mod lib; }\nuse package::child::lib;\nfn main() -> i32 { let value: i32 = lib::value(); print(value); return 0; }\n');

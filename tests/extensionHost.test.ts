@@ -195,9 +195,9 @@ export function run(): Promise<void> {
             const replacement = path.join(root, 'replacement/src/lib.tl');
             const main = vscode.Uri.file(path.join(app, 'src/main.tl'));
             const anchorCount = vscode.workspace.workspaceFolders?.length ?? 0;
-            const manifest = (name: string, module: string) => `format = 11\nname = "${name}"\nversion = "1.0.0"\nlanguage_edition = "2026"\n[target]\nkind = "${module === 'main.tl' ? 'bin' : 'lib'}"\npath = "${module}"\n`;
+            const manifest = (name: string, module: string) => `name = "${name}"\nversion = "1.0.0"\nedition = "2026"\n[target]\nkind = "${module === 'main.tl' ? 'bin' : 'lib'}"\npath = "${module}"\n`;
             const appManifest = (relative: string) => manifest('app', 'main.tl')
-                + `[dependencies]\nstd = { builtin = true }\ndep = { path = "${relative}", version = "1.0.0" }\n`;
+                + `[dependencies]\ndep = { path = "${relative}", version = "1.0.0" }\n`;
             const errors = () => vscode.languages.getDiagnostics(main).filter(item => item.severity === vscode.DiagnosticSeverity.Error);
             const mismatch = (type: string) => errors().some(item => item.message.includes(`Expected i32, found ${type}`));
             const primeWatcher = (file: string) => waitForWatcher(
@@ -363,7 +363,7 @@ export function run(): Promise<void> {
             const errors = (uri: vscode.Uri) => vscode.languages.getDiagnostics(uri).filter(item => item.severity === vscode.DiagnosticSeverity.Error);
             try {
                 await mkdir(nested, { recursive: true });
-                await writeFile(path.join(project, 'package.toml'), 'format = 11\nname = "nested-diagnostics"\nversion = "1.0.0"\nlanguage_edition = "2026"\n[target]\nkind = "bin"\npath = "main.tl"\n');
+                await writeFile(path.join(project, 'package.toml'), 'name = "nested-diagnostics"\nversion = "1.0.0"\nedition = "2026"\n[target]\nkind = "bin"\npath = "main.tl"\n');
                 await writeFile(outer.fsPath, 'mod child { pub mod inner; }\nfn main() -> i32 { return child::inner::value(); }\n');
                 await writeFile(inner.fsPath, 'pub fn value() -> i32 { return missing_child_name; }\nfn main() -> i32 { return value(); }\n');
                 await writeFile(probe.fsPath, 'fn main() -> i32 { return missing_parent_name; }\n');
@@ -587,6 +587,10 @@ export function run(): Promise<void> {
         test('runs a Teal file through ProcessExecution with program arguments and terminal stdin', async () => {
             const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-vscode-run-')));
             const source = path.join(root, '运行 with input.tl');
+            const permissions = path.join(root, 'permissions.toml');
+            const config = vscode.workspace.getConfiguration('teal', vscode.Uri.file(source));
+            const priorToolchain = config.inspect<string>('toolchain.path')?.globalValue;
+            const priorOptions = config.inspect<string[]>('run.options')?.globalValue;
             let taskExecution: vscode.TaskExecution | undefined;
             const ended = new Promise<vscode.TaskProcessEndEvent>((resolve) => {
                 const listener = vscode.tasks.onDidEndTaskProcess((event) => {
@@ -597,8 +601,11 @@ export function run(): Promise<void> {
                 });
             });
             try {
-                await writeFile(source, 'task main() -> i32 {\n    let args = argv();\n    if args[0] != "argument with spaces" { exit(17); }\n    if args[1] != "中文 argument" { exit(19); }\n    if input() != "stdin value" { exit(18); }\n    return 0;\n}\n');
-                await vscode.workspace.getConfiguration('teal', vscode.Uri.file(source)).update('run.args', ['argument with spaces', '中文 argument'], vscode.ConfigurationTarget.Global);
+                await writeFile(source, 'use std::system;\n\ntask main() -> i32 {\n    let args = system::args();\n    if args[0] != "argument with spaces" { exit(17); }\n    if args[1] != "中文 argument" { exit(19); }\n    if input() != "stdin value" { exit(18); }\n    return 0;\n}\n');
+                await writeFile(permissions, '[permissions]\nrules = []\n');
+                await config.update('toolchain.path', process.env.TEAL_TOOLCHAIN_PATH!, vscode.ConfigurationTarget.Global);
+                await config.update('run.options', ['--tier', 'hosted', '--permission-file', permissions], vscode.ConfigurationTarget.Global);
+                await config.update('run.args', ['argument with spaces', '中文 argument'], vscode.ConfigurationTarget.Global);
                 taskExecution = await vscode.commands.executeCommand<vscode.TaskExecution>('teal.runFile', vscode.Uri.file(source));
                 assert.ok(taskExecution, 'teal.runFile must return the started ProcessExecution task');
                 const terminal = await waitFor(async () => vscode.window.terminals.find((item) => item.name.includes('运行 with input')),
@@ -610,7 +617,9 @@ export function run(): Promise<void> {
                 ]);
                 assert.equal(event.exitCode, 0, 'Teal program must receive configured argv and terminal stdin');
             } finally {
-                await vscode.workspace.getConfiguration('teal', vscode.Uri.file(source)).update('run.args', [], vscode.ConfigurationTarget.Global);
+                await config.update('run.args', [], vscode.ConfigurationTarget.Global);
+                await config.update('run.options', priorOptions, vscode.ConfigurationTarget.Global);
+                await config.update('toolchain.path', priorToolchain, vscode.ConfigurationTarget.Global);
                 await closeAndRemove(root);
             }
         });

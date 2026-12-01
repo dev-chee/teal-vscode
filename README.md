@@ -1,12 +1,16 @@
 # Teal for VSCode
 
+[![VS Code Marketplace](https://vsmarketplacebadges.dev/version/dev-chee.teal-vscode.svg)](https://gitlab-ee.funplus.io/public-platform/teal-ai/teal-vscode/-/releases/permalink/latest)
+
 为 Teal 提供本地语言服务、终端运行和源码调试。面向 **Windows、Linux、macOS 的 9 个桌面目标，VS Code 1.91 或更新版本**。本地、WSL、Remote SSH、Dev Containers 与 Codespaces 的 Node.js 工作区宿主使用该宿主对应的原生工具链。
 
 ## 安装与工具链
 
-通过 VS Code 的“扩展：从 VSIX 安装”选择构建生成的 VSIX，然后打开 `.tl` 文件。
+可从 VS Code Marketplace 安装 [Teal Language for VS Code](https://marketplace.visualstudio.com/items?itemName=dev-chee.teal-vscode)。
+手动安装时，从 [GitLab Release](https://gitlab-ee.funplus.io/public-platform/teal-ai/teal-vscode/-/releases/permalink/latest)
+下载适合当前扩展宿主的 VSIX，在 VS Code 中执行“扩展：从 VSIX 安装”，然后打开 `.tl` 文件。
 
-`pnpm run package:all` 生成全部 9 个平台的 VSIX；`pnpm run package --target darwin-arm64` 生成单个平台包。`pnpm run package` 仍生成通用包，`pnpm run package:windows` 生成 Windows x64 包。普通开发打包不嵌入工具链。GitLab 发布的各平台 VSIX 内置同一上游发布的 Teal 0.2.0 工具链。
+`pnpm run package:all` 生成全部 9 个平台的 VSIX；`pnpm run package --target darwin-arm64` 生成单个平台包。`pnpm run package` 仍生成通用包，`pnpm run package:windows` 生成 Windows x64 包。普通开发打包不嵌入工具链。本次发布的九个 VSIX 内置同一批 Teal 0.4.1 工具链。
 
 受信任工作区会在没有本地完整工具链时自动安装托管工具链；也可以先在 Teal 源码仓库构建：
 

@@ -8,18 +8,22 @@ import { distribution, targets } from './toolchain-release.mjs';
 const stableVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const shaPattern = /^[a-f0-9]{40}$/;
 const positiveId = value => Number.isSafeInteger(value) && value > 0;
+const versionDifference = (left, right) => left
+    .map((part, index) => BigInt(part) - BigInt(right[index])).find(value => value !== 0n) ?? 0n;
 
 export function nextVersion(previousTag, initialVersion, occupied = []) {
     const previous = previousTag === undefined ? initialVersion : previousTag.slice(1);
-    if (!stableVersion.test(previous) || previousTag !== undefined && previousTag !== `v${previous}`) throw new Error('Invalid stable extension version.');
+    if (!stableVersion.test(initialVersion) || !stableVersion.test(previous)
+        || previousTag !== undefined && previousTag !== `v${previous}`) throw new Error('Invalid stable extension version.');
     const parts = previous.split('.');
     if (previousTag !== undefined) parts[2] = String(BigInt(parts[2]) + 1n);
+    const minimum = initialVersion.split('.');
+    if (versionDifference(parts, minimum) < 0n) parts.splice(0, 3, ...minimum);
     // 一个 Marketplace 扩展共用版本空间；不能只跳过同一 minor 中已占用的 patch。
     for (const tag of occupied) {
         if (!/^v/.test(tag) || !stableVersion.test(tag.slice(1))) continue;
         const version = tag.slice(1).split('.');
-        const difference = parts.map((part, index) => BigInt(part) - BigInt(version[index])).find(value => value !== 0n) ?? 0n;
-        if (difference <= 0n) {
+        if (versionDifference(parts, version) <= 0n) {
             parts.splice(0, 3, version[0], version[1], String(BigInt(version[2]) + 1n));
         }
     }
@@ -172,6 +176,52 @@ export async function ensureReleaseTag(api, plan) {
     } catch (error) {
         // POST 可能已生效但响应丢失；只回读当前标签，不覆盖或再分配版本。
         const observed = await api.request(`${route}/${encodeURIComponent(plan.extension.tag)}`, { optional: true });
+        if (!observed) throw error;
+        check(observed);
+    }
+}
+
+/** 将原发布流水线的 VSIX 登记到同一标签的 GitLab Release。 */
+export async function ensureGitLabRelease(api, plan, packages) {
+    validateReleasePlan(plan, plan.extension.sha);
+    if (packages.length !== targets.length) throw new Error('GitLab Release requires all desktop VSIX files.');
+    const { projectId, pipelineId, sha, tag, version } = plan.extension;
+    const project = `projects/${projectId}`;
+    const releases = `${project}/releases`;
+    const route = `${releases}/${encodeURIComponent(tag)}`;
+    const jobs = await api.list(`${project}/pipelines/${pipelineId}/jobs?scope[]=success`);
+    const links = targets.map((target, index) => {
+        const matching = jobs.filter(job => job.name === `build_release_${target.replaceAll('-', '_')}`);
+        if (matching.length !== 1 || !positiveId(matching[0].id) || matching[0].status !== 'success'
+            || matching[0].pipeline?.id !== pipelineId || matching[0].commit?.id !== sha || !matching[0].artifacts_file?.filename) {
+            throw new Error(`Release pipeline lacks a valid ${target} VSIX artifact.`);
+        }
+        const name = path.basename(packages[index]);
+        const url = `${plan.source.apiUrl}/${project}/jobs/${matching[0].id}/artifacts/target/${encodeURIComponent(name)}`;
+        return { name, url, link_type: 'package' };
+    });
+    const check = release => {
+        if (release?.tag_name !== tag || release.commit?.id !== sha || !Array.isArray(release.assets?.links)) {
+            throw new Error('GitLab Release does not match the verified extension tag.');
+        }
+        const actual = release.assets.links;
+        if (links.some(link => !actual.some(asset => asset.name === link.name && asset.url === link.url))) {
+            throw new Error('GitLab Release links do not match the nine VSIX artifacts.');
+        }
+    };
+    const current = await api.request(route, { optional: true });
+    if (current) { check(current); return; }
+    try {
+        const created = await api.request(releases, { method: 'POST', body: {
+            tag_name: tag,
+            name: `Teal VS Code ${version}`,
+            description: `Nine desktop VSIX packages from GitLab pipeline ${pipelineId} bundle Teal ${plan.source.version}.`,
+            assets: { links },
+        } });
+        check(created);
+    } catch (error) {
+        // POST 已生效而响应丢失时，只接受标签、提交和全部制品一致的 Release。
+        const observed = await api.request(route, { optional: true });
         if (!observed) throw error;
         check(observed);
     }

@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { gitlabApi } from './gitlab-api.mjs';
-import { ensureReleaseTag, prepareRelease, validateReleasePlan } from './gitlab-release-core.mjs';
+import { ensureGitLabRelease, ensureReleaseTag, prepareRelease, validateReleasePlan } from './gitlab-release-core.mjs';
 import { verifyReleasePackages } from './release-packages.mjs';
 
 const manifest = JSON.parse(await readFile('package.json', 'utf8'));
@@ -17,7 +17,7 @@ if (command === 'prepare') {
     await mkdir('target', { recursive: true });
     await writeFile('target/release.json', JSON.stringify(plan, null, 2));
     console.log(`${plan.extension.tag}: Teal pipeline ${plan.source.pipelineId} / ${plan.source.sha}`);
-} else if (command === 'apply-version' || command === 'tag') {
+} else if (command === 'apply-version' || command === 'tag' || command === 'release') {
     const plan = validateReleasePlan(JSON.parse(await readFile('target/release.json', 'utf8')), sha);
     if (plan.extension.projectId !== Number(process.env.CI_PROJECT_ID)) throw new Error('Release plan belongs to another extension project.');
     if (plan.source.apiUrl !== process.env.CI_API_V4_URL) throw new Error('Release plan belongs to another GitLab instance.');
@@ -25,11 +25,16 @@ if (command === 'prepare') {
         // 只修改 CI 检出副本，不创建版本提交；后续版本由已成功构建的 tag 推导。
         await writeFile('package.json', `${JSON.stringify({ ...manifest, version: plan.extension.version }, null, 2)}\n`);
     } else {
-        if (manifest.version !== plan.extension.version) throw new Error('Apply the planned version before tagging.');
-        await verifyReleasePackages(plan);
-        await ensureReleaseTag(gitlabApi(process.env.CI_API_V4_URL, process.env.GITLAB_RELEASE_TOKEN), plan);
-        console.log(`Tagged successful build ${plan.extension.tag}`);
+        const packages = await verifyReleasePackages(plan);
+        const api = gitlabApi(process.env.CI_API_V4_URL, process.env.GITLAB_RELEASE_TOKEN);
+        if (command === 'tag') {
+            await ensureReleaseTag(api, plan);
+            console.log(`Tagged successful build ${plan.extension.tag}`);
+        } else {
+            await ensureGitLabRelease(api, plan, packages);
+            console.log(`Published GitLab Release ${plan.extension.tag}`);
+        }
     }
 } else {
-    throw new Error('Expected prepare, apply-version or tag.');
+    throw new Error('Expected prepare, apply-version, tag or release.');
 }
