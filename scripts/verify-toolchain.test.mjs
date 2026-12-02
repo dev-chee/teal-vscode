@@ -124,6 +124,31 @@ test('Teal 0.4 native standard library ships the generated interfaces without im
     }
 });
 
+test('component manifests bind every private Windows executable', async t => {
+    const root = await mkdtemp(path.join(tmpdir(), 'teal-components-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const files = [];
+    const workers = ['language', 'hosted', 'agent', 'service'].map(name => `libexec/teal-${name}.exe`);
+    for (const name of ['teal.exe', 'toolchain.json', ...workers]) {
+        const bytes = Buffer.from(name === 'toolchain.json' ? '{}' : name);
+        await mkdir(path.dirname(path.join(root, name)), { recursive: true });
+        await writeFile(path.join(root, name), bytes);
+        files.push({ path: name, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') });
+    }
+    await writeRuntimeFixture(root, files);
+    const save = records => writeFile(path.join(root, 'manifest.json'), JSON.stringify({ formatVersion: 2, files: records }));
+    await save(files);
+    assert.equal(await verifyToolchainDistribution(root, 'win32-x64'), await realpath(root));
+    const listing = files.map(file => `bundle/${file.path}`).join('\n');
+    assert.doesNotThrow(() => validateToolchainArchiveListing(listing, 'win32-x64'));
+    await save(files.filter(file => file.path !== workers[1]));
+    await assert.rejects(verifyToolchainDistribution(root, 'win32-x64'), /Incomplete Teal execution components/);
+    await save(files);
+    await writeFile(path.join(root, workers[0]), 'changed');
+    await assert.rejects(verifyToolchainDistribution(root, 'win32-x64'), /digest mismatch/i);
+    assert.throws(() => validateToolchainArchiveListing(listing + '\nbundle/libexec/teal-unknown.exe', 'win32-x64'));
+});
+
 test('archive listings accept Rust tar directory entries without trailing slashes', () => {
     const root = 'teal-0.1.2-x86_64-unknown-linux-musl';
     const entries = [root, `${root}/teal`, `${root}/manifest.json`, `${root}/runtime`,

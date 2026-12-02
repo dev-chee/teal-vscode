@@ -17,6 +17,9 @@
 
 ## Teal 构建来源
 
+新版 `manifest.json` 使用 `formatVersion: 2`，按平台校验语言、Hosted、Agent 和服务进程的完整文件集合、
+摘要和执行位。扩展通过公开的 `teal lsp` 和 `teal dap` 启动协议服务。
+
 当前发布配置锁定上游 `toolchain-v0.4.1`。发布下一版工具链时，在 `.gitlab/release.yml` 更新 `TEAL_SOURCE_TAG`。未配置标签时，从 `TEAL_SOURCE_REF` 选择最新成功的构建。
 
 切换到包含桌面入口的 Teal 归档前，扩展的下载器与 VSIX 打包器应一起通过新布局验收。macOS 只接受登记的
@@ -35,7 +38,7 @@
 
 包内身份记录 GitLab 项目、pipeline、job、源码 SHA 和归档摘要；不会把尚未公开的 CI 构建伪装成 GitHub 正式 Release。现有自动更新器仍从公开 GitHub Releases 更新；当 PATH 和托管工具链不可用时，默认 `latest` 设置可使用已校验的包内工具链。显式固定某个 GitHub Release 时，不会回退到其他 GitLab 构建。
 
-Teal 源流水线和插件流水线的 job artifacts 默认保留 30 天。过期或删除的固定来源会使重建失败，不会静默换成新工具链；部分上架失败时应优先重试原流水线的发布 job。
+新版 Teal 源流水线永久保留平台发行包。旧流水线和插件流水线遵循各自的制品保留期。固定来源过期或删除后，重建会失败。部分上架失败时应优先重试原流水线的发布 job。
 
 打标后，发布 job 为同一 GitLab 标签创建 Release，并附上原发布子流水线的九个 VSIX 下载链接。
 这些链接随打包制品到期。重试时校验现有 Release 的提交和链接，保留已发布的正文。

@@ -5,7 +5,7 @@ const { createReadStream } = require('node:fs');
 const { createHash } = require('node:crypto');
 const path = require('node:path');
 const distribution = require('./toolchain-targets.json');
-// 发行版只携带一个 teal 可执行文件；LSP、DAP 和格式化由它的子命令提供。
+// 编辑器始终调用公开的 teal；私有组件由同一平台清单保护。
 const tools = ['teal'];
 const standardManifest = 'runtime/packages/std/package.toml';
 const requiredRuntime = ['runtime/packages/catalog.toml', standardManifest];
@@ -36,6 +36,12 @@ function desktopLayout(target) {
         for (const size of [16, 32, 48, 64, 128, 256]) required.add(`desktop/icons/teal-${size}.png`);
     }
     return { mac, required, executables, directory: mac ? 'Teal.app' : linux ? 'desktop' : undefined };
+}
+
+function workerFiles(target) {
+    const directory = target.startsWith('darwin-') ? 'Teal.app/Contents/MacOS/libexec' : 'libexec';
+    const suffix = target.startsWith('win32-') ? '.exe' : '';
+    return ['language', 'hosted', 'agent', 'service'].map(worker => `${directory}/teal-${worker}${suffix}`);
 }
 
 function allowedDesktopFile(name, layout) {
@@ -98,7 +104,8 @@ function validateToolchainArchiveListing(listing, target) {
     if (!Object.hasOwn(distribution.targets, target)) throw new Error(`Unsupported target: ${target}`);
     const layout = desktopLayout(target);
     const suffix = target.startsWith('win32-') ? '.exe' : '';
-    const allowed = new Set([...tools.map(tool => tool + suffix), 'toolchain.json', 'manifest.json']);
+    const workers = workerFiles(target);
+    const allowed = new Set([...tools.map(tool => tool + suffix), ...workers, 'toolchain.json', 'manifest.json']);
     const entries = listing.split(/\r?\n/).filter(Boolean);
     // Rust tar 的目录名不带末尾 /；从子条目收集父目录，不依赖归档条目顺序。
     const directories = new Set();
@@ -120,7 +127,7 @@ function validateToolchainArchiveListing(listing, target) {
         const relative = parts.slice(1).join('/');
         const directory = entry.endsWith('/') || directories.has(name);
         const allowedEntry = parts.length === 1 ? directory : directory
-            ? parts[1] === 'runtime' || allowedDesktopDirectory(relative, layout)
+            ? parts[1] === 'runtime' || workers.some(file => file.startsWith(`${relative}/`)) || allowedDesktopDirectory(relative, layout)
             : allowed.has(relative) || allowedRuntimeFile(relative) || allowedDesktopFile(relative, layout);
         if (parts[0] !== root || seen.has(name)
             || !allowedEntry) {
@@ -132,6 +139,9 @@ function validateToolchainArchiveListing(listing, target) {
     }
     if (!seen.size) throw new Error('Empty distribution archive.');
     if (foundDesktop) requireDesktopFiles(files, layout);
+    if (workers.some(file => files.has(file)) && workers.some(file => !files.has(file))) {
+        throw new Error('Incomplete Teal execution components.');
+    }
 }
 
 async function verifyToolchainDistribution(directory, target) {
@@ -151,9 +161,11 @@ async function verifyToolchainDistribution(directory, target) {
     const manifestPath = path.join(root, 'manifest.json');
     if (!(await lstat(manifestPath)).isFile()) throw new Error('Missing distribution manifest.');
     const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
-    if (manifest?.formatVersion !== 1 || !Array.isArray(manifest.files) || !manifest.files.length) {
+    if (![1, 2].includes(manifest?.formatVersion) || !Array.isArray(manifest.files) || !manifest.files.length) {
         throw new Error('Missing or invalid distribution manifest.');
     }
+    const workers = manifest.formatVersion === 2 ? workerFiles(target) : [];
+    for (const worker of workers) allowed.add(worker);
     const seen = new Map();
     const directories = new Set();
     for (const file of manifest.files) {
@@ -170,6 +182,9 @@ async function verifyToolchainDistribution(directory, target) {
         }
         const parts = file.path.split('/');
         for (let index = 1; index < parts.length; index++) directories.add(parts.slice(0, index).join('/'));
+    }
+    if (manifest.formatVersion === 2 && [...allowed].some(name => !seen.has(name))) {
+        throw new Error('Incomplete Teal execution components.');
     }
     if ([...seen.keys()].some(name => allowedDesktopFile(name, layout))) {
         requireDesktopFiles(seen, layout);
@@ -188,7 +203,7 @@ async function verifyToolchainDistribution(directory, target) {
     await mapLimit(manifest.files, validationConcurrency, async file => {
         const full = path.join(root, file.path);
         if (!(await lstat(full)).isFile()) throw new Error(`Invalid distribution file: ${file.path}`);
-        if (layout.executables.has(file.path)) await access(full, constants.X_OK);
+        if (layout.executables.has(file.path) || !windows && workers.includes(file.path)) await access(full, constants.X_OK);
     });
     const actual = new Set();
     async function visit(directory, relative = '') {
