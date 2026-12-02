@@ -174,7 +174,8 @@ async function verifyToolchainDistribution(directory, target) {
     if (manifest.formatVersion === 3 && [...allowed].some(name => !seen.has(name))) {
         throw new Error('Missing toolchain executable or release metadata.');
     }
-    if ([...seen.keys()].some(name => allowedDesktopFile(name, layout))) {
+    // 第 3 版 macOS 根入口直接启动应用包内的 CLI。
+    if ((manifest.formatVersion === 3 && layout.mac) || [...seen.keys()].some(name => allowedDesktopFile(name, layout))) {
         requireDesktopFiles(seen, layout);
         if (layout.mac) {
             for (const [name, entry] of seen) {

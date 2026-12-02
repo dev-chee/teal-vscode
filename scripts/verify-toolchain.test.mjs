@@ -41,14 +41,18 @@ test('an installed macOS desktop entry requires the matching runtime and executa
     };
     await add('teal', 'fixture');
     await add('toolchain.json', '{}');
+    const save = (formatVersion = 3) => writeFile(path.join(root, 'manifest.json'), JSON.stringify({ formatVersion, files }));
     await writeRuntimeFixture(root, files);
+    await save();
+    await assert.rejects(verifyToolchainDistribution(root, 'darwin-x64'), /Incomplete desktop/);
     for (const { path: name } of files.filter(entry => entry.path.startsWith('runtime/'))) {
         await add(`Teal.app/Contents/Resources/${name}`, await readFile(path.join(root, name)));
     }
     for (const file of macDesktopFiles) await add(file, 'fixture');
-    const save = () => writeFile(path.join(root, 'manifest.json'), JSON.stringify({ formatVersion: 1, files }));
-    await save();
-    assert.equal(await verifyToolchainDistribution(root, 'darwin-x64'), await realpath(root));
+    for (const version of [1, 3]) {
+        await save(version);
+        assert.equal(await verifyToolchainDistribution(root, 'darwin-x64'), await realpath(root));
+    }
     await assert.rejects(verifyToolchainDistribution(root, 'linux-x64'), /Invalid distribution path/);
     if (process.platform !== 'win32') {
         await chmod(path.join(root, macDesktopFiles[1]), 0o644);
