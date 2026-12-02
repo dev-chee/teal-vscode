@@ -17,8 +17,8 @@
 
 ## Teal 构建来源
 
-新版 `manifest.json` 使用 `formatVersion: 2`，按平台校验语言、Hosted、Agent 和服务进程的完整文件集合、
-摘要和执行位。扩展通过公开的 `teal lsp` 和 `teal dap` 启动协议服务。
+新版工具链的第 3 版发行清单登记一个产品二进制。扩展校验入口、运行资源与桌面文件的摘要和执行位，
+通过 `teal lsp` 和 `teal dap` 启动协议服务。固定的历史发布仍可使用第 1 版清单。
 
 当前发布配置锁定上游 `toolchain-v0.4.1`。发布下一版工具链时，在 `.gitlab/release.yml` 更新 `TEAL_SOURCE_TAG`。未配置标签时，从 `TEAL_SOURCE_REF` 选择最新成功的构建。
 
