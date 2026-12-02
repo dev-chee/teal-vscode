@@ -77,7 +77,8 @@ test('session coordination refreshes a real parent LSP after saving a nested dep
 
 test('normalized launch options reach real DAP and support stop, stack trace and continue', async () => {
     const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-dap-integration-')));
-    const peer = new ProtocolPeer(teal, root, ['dap']);
+    const env = { ...process.env, TEAL_HOME: path.join(root, 'home') };
+    const peer = new ProtocolPeer(teal, root, ['dap'], env);
     let child: ChildProcess | undefined;
     try {
         const program = path.join(root, 'main.tl');
@@ -92,7 +93,7 @@ test('normalized launch options reach real DAP and support stop, stack trace and
         assert.equal(terminal.arguments?.kind, 'integrated');
         assert.equal(args[args.indexOf('--tier') + 1], 'hosted');
         assert.equal(args[args.indexOf('--permission-file') + 1], path.join(root, 'permissions.toml'));
-        child = spawn(args[0], args.slice(1), { cwd: terminal.arguments?.cwd, stdio: 'ignore' });
+        child = spawn(args[0], args.slice(1), { cwd: terminal.arguments?.cwd, env, stdio: 'ignore' });
         const exited = once(child, 'exit');
         void exited.catch(() => {});
         peer.send({ seq: 100, type: 'response', request_seq: terminal.seq, command: 'runInTerminal', success: true, body: { processId: child.pid } });
