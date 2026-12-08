@@ -197,7 +197,7 @@
           },
           "default": [],
           "scope": "resource",
-          "description": "根分析文件；相对路径以工作区目录为基准。留空由 fn main() -> i32 或 task main() -> i32 自动确定。"
+          "description": "选择已登记或按约定发现的根分析文件。相对路径以工作区目录为基准，留空时按需自动选择。"
         },
         "teal.run.options": {
           "type": "array",
