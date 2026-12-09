@@ -68,11 +68,10 @@
       {
         "id": "teal-interface",
         "aliases": [
-          "Teal Interface",
-          "tli"
+          "Teal Declaration Preview"
         ],
-        "extensions": [
-          ".tli"
+        "filenamePatterns": [
+          "*.declarations.tl"
         ],
         "configuration": "./language-configuration.json"
       }

@@ -9,8 +9,6 @@ const distribution = require('./toolchain-targets.json');
 const tools = ['teal'];
 const standardManifest = 'runtime/packages/std/package.toml';
 const requiredRuntime = ['runtime/packages/catalog.toml', standardManifest];
-const generatedStandardInterfaces = ['runtime/packages/std/src/builtin.tli', 'runtime/packages/std/src/host.tli',
-    'runtime/packages/std/src/agentic.tli'];
 const validationConcurrency = 16;
 const hashingConcurrency = 8;
 
@@ -82,7 +80,7 @@ function allowedRuntimeFile(name) {
     return name.startsWith('runtime/')
         && name.split('/').every(part => part && !part.startsWith('.') && !/[\\:\0]/.test(part)
             && !['target', 'node_modules', 'Cargo.toml', 'Cargo.lock'].includes(part))
-        && ['.tl', '.tli', '.toml', '.json', '.md', '.txt', '.bin'].includes(path.posix.extname(name));
+        && ['.tl', '.tlm', '.toml', '.json', '.md', '.txt', '.bin'].includes(path.posix.extname(name));
 }
 
 /** 嵌套资源需要在解压前拒绝链接和特殊文件，防止后续条目通过链接写出暂存目录。 */
@@ -213,17 +211,7 @@ async function verifyToolchainDistribution(directory, target) {
     if (actual.size !== seen.size + 1 || [...seen.keys()].some(name => !actual.has(name))) {
         throw new Error('Missing distribution files.');
     }
-    if (requiredRuntime.some(name => !seen.has(name))) throw new Error('Missing runtime resources or Teal sources.');
-    const generatedInterfaces = generatedStandardInterfaces.every(name => seen.has(name));
-    const sourceLibrary = (seen.has('runtime/packages/std/builtins.tli')
-        || generatedInterfaces && seen.has('runtime/packages/std/src/lib.tl'))
-        && [...seen.keys()].some(name => name.startsWith('runtime/packages/') && name.endsWith('.tl'));
-    // 现行 std 清单用 edition 字段，工具链从内嵌标准目录装配其逻辑库根。
-    const nativeLibrary = generatedInterfaces
-        && /^edition\s*=\s*"[^"\r\n]+"\s*(?:#.*)?$/m.test(await readFile(path.join(root, standardManifest), 'utf8'));
-    if (!sourceLibrary && !nativeLibrary) {
-        throw new Error('Missing runtime resources or Teal sources.');
-    }
+    if (requiredRuntime.some(name => !seen.has(name))) throw new Error('Missing runtime resources.');
     await mapLimit(manifest.files, hashingConcurrency, async file => {
         const resource = path.join(root, file.path);
         const content = await hashFile(resource);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmod, mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, readdir, realpath, rm, rmdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -65,40 +65,8 @@ test('an installed macOS desktop entry requires the matching runtime and executa
     await assert.rejects(verifyToolchainDistribution(root, 'darwin-x64'), /application runtime differs/);
 });
 
-test('Teal 0.3 standard library interfaces are verified without the legacy builtins path', async t => {
-    const root = await mkdtemp(path.join(tmpdir(), 'teal-runtime-layout-'));
-    t.after(() => rm(root, { recursive: true, force: true }));
-    const target = process.platform === 'win32' ? 'win32-x64' : 'linux-x64';
-    const executable = target.startsWith('win32-') ? 'teal.exe' : 'teal';
-    const content = Buffer.from('fixture executable, never executed');
-    await writeFile(path.join(root, executable), content, { mode: 0o755 });
-    const files = [{ path: executable, size: content.length, sha256: createHash('sha256').update(content).digest('hex') }];
-    const interfaces = {
-        'runtime/packages/std/src/builtin.tli': 'builtin global {}\n',
-        'runtime/packages/std/src/host.tli': 'host interface\n',
-        'runtime/packages/std/src/agentic.tli': 'agentic interface\n',
-        'runtime/packages/std/src/lib.tl': 'pub fn label() -> string { return "label"; }\n',
-    };
-    await writeRuntimeFixture(root, files, interfaces);
-    const legacy = 'runtime/packages/std/builtins.tli';
-    await rm(path.join(root, legacy));
-    const manifest = { formatVersion: 1, files: files.filter(file => file.path !== legacy) };
-    const save = value => writeFile(path.join(root, 'manifest.json'), JSON.stringify(value));
-    await save(manifest);
-    assert.equal(await verifyToolchainDistribution(root, target), await realpath(root));
-    for (const [file, source] of Object.entries(interfaces)) {
-        await rm(path.join(root, file));
-        await save({ ...manifest, files: manifest.files.filter(entry => entry.path !== file) });
-        await assert.rejects(verifyToolchainDistribution(root, target), /Missing runtime resources/);
-        await writeFile(path.join(root, file), source);
-    }
-    await save(manifest);
-    await writeFile(path.join(root, 'runtime/packages/std/src/host.tli'), 'corrupted interface');
-    await assert.rejects(verifyToolchainDistribution(root, target), /Distribution digest mismatch/);
-});
-
-test('Teal 0.4 native standard library ships the generated interfaces without implementation source', async t => {
-    const root = await mkdtemp(path.join(tmpdir(), 'teal-native-std-'));
+test('the embedded standard catalog needs only an installation manifest', async t => {
+    const root = await mkdtemp(path.join(tmpdir(), 'teal-native-catalog-'));
     t.after(() => rm(root, { recursive: true, force: true }));
     const content = 'fixture executable';
     await writeFile(path.join(root, 'teal.exe'), content);
@@ -107,25 +75,26 @@ test('Teal 0.4 native standard library ships the generated interfaces without im
         const data = index ? '{}' : content;
         return { path: file, size: Buffer.byteLength(data), sha256: createHash('sha256').update(data).digest('hex') };
     });
-    const manifest = 'name = "std"\nversion = "72.0.0"\nedition = "2026"\n[target]\nkind = "lib"\npath = "lib.tl"\n';
-    const interfaces = {
-        'runtime/packages/std/src/builtin.tli': 'builtin global {}\n',
-        'runtime/packages/std/src/host.tli': 'host interface\n',
-        'runtime/packages/std/src/agentic.tli': 'agentic interface\n',
-    };
-    await writeRuntimeFixture(root, files, { 'runtime/packages/std/package.toml': manifest, ...interfaces });
-    const omitted = ['runtime/packages/std/builtins.tli', 'runtime/packages/std/src/ui.tl'];
-    for (const file of omitted) await rm(path.join(root, file));
-    const entries = files.filter(file => !omitted.includes(file.path));
+    await writeRuntimeFixture(root, files);
+    const standard = 'runtime/packages/std/package.toml';
+    const source = 'runtime/packages/std/src/ui.tl';
+    await rm(path.join(root, source));
+    await rmdir(path.dirname(path.join(root, source)));
+    const entries = files.filter(file => file.path !== source);
     const save = recorded => writeFile(path.join(root, 'manifest.json'), JSON.stringify({ formatVersion: 1, files: recorded }));
     await save(entries);
     assert.equal(await verifyToolchainDistribution(root, 'win32-x64'), await realpath(root));
-    for (const [file, source] of Object.entries(interfaces)) {
-        await rm(path.join(root, file));
-        await save(entries.filter(entry => entry.path !== file));
-        await assert.rejects(verifyToolchainDistribution(root, 'win32-x64'), /Missing runtime resources/);
-        await writeFile(path.join(root, file), source);
-    }
+
+    await writeFile(path.join(root, standard), 'changed catalog');
+    await assert.rejects(verifyToolchainDistribution(root, 'win32-x64'), /Distribution digest mismatch/);
+    await rm(path.join(root, 'runtime/packages/std'), { recursive: true });
+    await save(entries.filter(file => file.path !== standard));
+    await assert.rejects(verifyToolchainDistribution(root, 'win32-x64'), /Missing runtime resources/);
+});
+
+test('archive listing rejects retired interface files before extraction', () => {
+    const listing = ['bundle/teal.exe', 'bundle/runtime/packages/std/src/builtin.tli'].join('\n');
+    assert.throws(() => validateToolchainArchiveListing(listing, 'win32-x64'), /Unexpected distribution/);
 });
 
 test('single-executable manifests bind the CLI and reject obsolete layouts', async t => {
