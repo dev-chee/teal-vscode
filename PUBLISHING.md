@@ -20,7 +20,8 @@
 新版工具链的第 3 版发行清单登记一个产品二进制。扩展校验入口、运行资源与桌面文件的摘要和执行位，
 通过 `teal lsp` 和 `teal dap` 启动协议服务。固定的历史发布仍可使用第 1 版清单。
 
-当前发布配置锁定上游 `toolchain-v0.4.1`。发布下一版工具链时，在 `.gitlab/release.yml` 更新 `TEAL_SOURCE_TAG`。未配置标签时，从 `TEAL_SOURCE_REF` 选择最新成功的构建。
+准备新发布时，通过项目变量或推送选项设置 `TEAL_SOURCE_TAG`，指向已发布且使用按需声明预览的 Teal
+标签。准备作业检查固定源码中的工具链包资源，并拒绝仍含旧声明文件的版本。各平台随后验证实际归档。
 
 切换到包含桌面入口的 Teal 归档前，扩展的下载器与 VSIX 打包器应一起通过新布局验收。macOS 只接受登记的
 `Teal.app` 文件及与根目录一致的运行资源，Linux 和 Alpine 只接受完整的 `desktop/` 启动资源。旧布局仍可
@@ -29,12 +30,11 @@
 | 变量 | 默认值 | 用途 |
 | --- | --- | --- |
 | `TEAL_SOURCE_PROJECT` | `public-platform/teal-ai/teal` | Teal GitLab 项目完整路径 |
-| `TEAL_SOURCE_TAG` | `toolchain-v0.4.1` | 上游 GitLab 的标注发布标签，固定流水线、源码提交和九个 job ID |
-| `TEAL_SOURCE_REF` | `release` | 未设置发布标签时，选择此分支的最新成功构建 |
+| `TEAL_SOURCE_TAG` | 发布时指定 | 上游 GitLab 的标注发布标签，固定流水线、源码提交和九个 job ID |
 
 插件直接消费 Teal CI 的交叉构建结果。每个目标来自该次 pipeline 的 `build_release_*` job，文件为 `target/dist/teal-<源码包版本>-<Rust目标>.zip` 或 `.tar.gz`。缺少任何目标时失败。
 
-“最新”只在新版本准备阶段解析一次。后续各 job、准备 job 的重试和已成功版本的重试都按固定 pipeline/job ID 取包，防止构建途中来源变化。新建子流水线且该提交尚未打标时可以选择新的快照，但只能使用该子流水线的整套目标包。下载使用经过认证的 GitLab API 和 HTTPS，记录归档 SHA-256，并逐项验证包内 `manifest.json` 的文件集合、大小和 SHA-256；拒绝链接、越界路径和清单外实现源码。VSIX 包含 `teal`、`toolchain.json`、`runtime/` 及来源元数据，不包含 Rust 宿主实现源码。
+新版本在准备阶段解析所选标签。后续各 job、准备 job 的重试和已成功版本的重试都按固定 pipeline/job ID 取包，防止构建途中来源变化。新建子流水线且该提交尚未打标时可以选择新的快照，但只能使用该子流水线的整套目标包。下载使用经过认证的 GitLab API 和 HTTPS，记录归档 SHA-256，并逐项验证包内 `manifest.json` 的文件集合、大小和 SHA-256；拒绝链接、越界路径和清单外实现源码。VSIX 包含 `teal`、`toolchain.json`、`runtime/` 及来源元数据，不包含 Rust 宿主实现源码。
 
 包内身份记录 GitLab 项目、pipeline、job、源码 SHA 和归档摘要；不会把尚未公开的 CI 构建伪装成 GitHub 正式 Release。现有自动更新器仍从公开 GitHub Releases 更新；当 PATH 和托管工具链不可用时，默认 `latest` 设置可使用已校验的包内工具链。显式固定某个 GitHub Release 时，不会回退到其他 GitLab 构建。
 
@@ -81,10 +81,10 @@ ARM64、ARMhf 与 Alpine 目标在插件流水线中只做制品和完整性验�
 git push funplus HEAD:refs/heads/release
 ```
 
-如果需要覆盖本次固定的上游标签，可在项目变量中设置 `TEAL_SOURCE_TAG`，或在允许传入流水线变量时使用：
+在项目变量中设置上游 Teal 标签，或在允许传入流水线变量时用推送选项提供。PowerShell 中的 `$TealSourceTag` 为实际发布标签。
 
 ```powershell
-git push funplus HEAD:refs/heads/release -o ci.variable="TEAL_SOURCE_TAG=toolchain-v0.4.1"
+git push funplus HEAD:refs/heads/release -o ci.variable="TEAL_SOURCE_TAG=$TealSourceTag"
 ```
 
 不要手动推送 `v*` 标签来启动发布。网页新建 release 流水线不触发发布；失败后重试原父/子流水线对应 jobs。重试准备 job 不会重新分配版本或来源；同一次子流水线的旧目标包因此仍匹配同一指纹。升级到本门禁后，缺少包内计划指纹的旧 VSIX 必须重新打包。若标签已创建但 Marketplace 只完成部分目标，重试发布器会跳过已发布目标，继续剩余目标，保留相同版本与工具链来源。

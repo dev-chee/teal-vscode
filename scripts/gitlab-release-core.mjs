@@ -148,7 +148,12 @@ export async function prepareRelease({ api, apiUrl, sourceProject, sourceRef, so
     }
     const nearest = merged.length ? git('describe', '--tags', '--abbrev=0', ...merged.flatMap(tag => ['--match', tag])) : undefined;
     const version = nextVersion(nearest, initialVersion, all);
+    if (!sourceTag) throw new Error('Set TEAL_SOURCE_TAG to a published Teal tag without .tli distribution files.');
     const source = await resolveSourceBuild(api, apiUrl, sourceProject, sourceRef, sourceTag);
+    const tree = await api.list(`projects/${encodeURIComponent(source.project)}/repository/tree?path=runtime%2Fpackages&recursive=true&ref=${source.sha}`);
+    if (tree.some(entry => entry.type === 'blob' && entry.path.endsWith('.tli'))) {
+        throw new Error(`Teal ${sourceTag} contains retired .tli files. Select a release with on-demand declaration previews.`);
+    }
     return validateReleasePlan({ formatVersion: 1, extension: { projectId, pipelineId, ref, sha, version, tag: `v${version}` }, source }, sha);
 }
 

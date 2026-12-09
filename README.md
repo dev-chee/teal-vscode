@@ -10,7 +10,7 @@
 手动安装时，从 [GitLab Release](https://gitlab-ee.funplus.io/public-platform/teal-ai/teal-vscode/-/releases/permalink/latest)
 下载适合当前扩展宿主的 VSIX，在 VS Code 中执行“扩展：从 VSIX 安装”，然后打开 `.tl` 文件。
 
-`pnpm run package:all` 生成全部 9 个平台的 VSIX；`pnpm run package --target darwin-arm64` 生成单个平台包。`pnpm run package` 仍生成通用包，`pnpm run package:windows` 生成 Windows x64 包。普通开发打包不嵌入工具链。本次发布的九个 VSIX 内置同一批 Teal 0.4.1 工具链。
+`pnpm run package:all` 生成全部 9 个平台的 VSIX；`pnpm run package --target darwin-arm64` 生成单个平台包。`pnpm run package` 仍生成通用包，`pnpm run package:windows` 生成 Windows x64 包。普通开发打包不嵌入工具链。同一版本的九个 VSIX 内置发布计划固定的 Teal 工具链。
 
 受信任工作区会在没有本地完整工具链时自动安装托管工具链；也可以先在 Teal 源码仓库构建：
 
