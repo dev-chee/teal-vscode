@@ -145,7 +145,7 @@ test('restart recovers from shutdown timeout and launches a fresh copy of the co
     const stage = executables.stageLanguageServerExecutable;
     t.mock.method(executables, 'stageLanguageServerExecutable', (file: string) => stage(file, 'win32'));
     t.mock.method(childProcess, 'spawn', (file: string, args: string[]) => {
-        assert.deepEqual(args, ['lsp']);
+        assert.deepEqual(args, []);
         assert.ok(children.every(child => child.exitCode !== null || child.signalCode !== null));
         const child = spawn(process.execPath, ['-e', 'process.stdin.resume()']);
         copies.push(file);

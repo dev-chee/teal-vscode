@@ -19,7 +19,7 @@ executionLoader._load = (request, parent, isMain) => {
     if (request === './environment' && parent?.filename.endsWith('execution.js')) {
         return { executable: async (name: string, resource: unknown) => {
             launched.push({ name, resource });
-            return '/toolchain/teal';
+            return '/toolchain/teal-dap';
         }, requireExecution() {} };
     }
     return originalExecutionLoad.call(Module, request, parent, isMain);
@@ -27,7 +27,7 @@ executionLoader._load = (request, parent, isMain) => {
 const { DebugAdapter } = createRequire(__filename)('../src/execution') as typeof import('../src/execution');
 executionLoader._load = originalExecutionLoad;
 
-test('debug adapter starts the unified CLI with the dap subcommand', async () => {
+test('debug adapter starts teal-dap directly', async () => {
     launched.length = 0;
     const folder = { uri: { fsPath: '/workspace' } };
     const adapter = new DebugAdapter({ guard: async <T>(action: () => Promise<T>) => action() } as import('../src/reporting').Reporter);
@@ -35,9 +35,9 @@ test('debug adapter starts the unified CLI with the dap subcommand', async () =>
         workspaceFolder: folder,
         configuration: { request: 'launch', cwd: '/workspace', program: '/workspace/main.tl' },
     } as never) as unknown as DebugAdapterExecutableFixture;
-    assert.deepEqual(launched, [{ name: 'teal', resource: folder.uri }]);
-    assert.equal(descriptor.command, '/toolchain/teal');
-    assert.deepEqual(descriptor.args, ['dap']);
+    assert.deepEqual(launched, [{ name: 'teal-dap', resource: folder.uri }]);
+    assert.equal(descriptor.command, '/toolchain/teal-dap');
+    assert.deepEqual(descriptor.args, []);
     assert.deepEqual(descriptor.options, { cwd: '/workspace' });
 });
 

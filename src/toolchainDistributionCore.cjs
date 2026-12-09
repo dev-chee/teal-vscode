@@ -5,8 +5,8 @@ const { createReadStream } = require('node:fs');
 const { createHash } = require('node:crypto');
 const path = require('node:path');
 const distribution = require('./toolchain-targets.json');
-// 发行版只携带一个 teal 可执行文件；LSP、DAP 和格式化由它的子命令提供。
-const tools = ['teal'];
+// 同一份完整性清单覆盖所有工具入口。
+const tools = ['teal', 'teal-fmt', 'teal-lsp', 'teal-dap'];
 const standardManifest = 'runtime/packages/std/package.toml';
 const requiredRuntime = ['runtime/packages/catalog.toml', standardManifest];
 const generatedStandardInterfaces = ['runtime/packages/std/src/builtin.tli', 'runtime/packages/std/src/host.tli',

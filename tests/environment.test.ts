@@ -1,3 +1,4 @@
+import { writeLocalToolchain } from './helpers/localToolchain';
 import assert from 'node:assert/strict';
 import Module, { createRequire } from 'node:module';
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
@@ -29,8 +30,8 @@ test('local toolchains and explicit errors do not wait for managed downloads', a
         environment.setManagedToolchainProvider(async () => { preparations++; throw new Error('unrelated managed download'); });
         configured = root;
         const cli = path.join(root, executableName('teal'));
-        await writeFile(cli, 'fixture executable, never executed'); await chmod(cli, 0o755);
-        assert.equal(await environment.executable('teal'), cli, 'an explicit single-binary toolchain remains usable');
+        await writeLocalToolchain(root);
+        assert.equal(await environment.executable('teal'), cli, 'an explicit complete toolchain remains usable');
         configured = path.join(root, 'absent');
         await assert.rejects(environment.executable('teal'), /does not exist/);
         configured = '';
@@ -43,7 +44,7 @@ test('local toolchains and explicit errors do not wait for managed downloads', a
     }
 });
 
-test('legacy PATH entries wait for the managed single-binary toolchain and recheck trust after preparation', async () => {
+test('legacy PATH entries wait for the managed complete toolchain and recheck trust after preparation', async () => {
     const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-environment-managed-')));
     const searchPath = process.env.PATH;
     try {
@@ -52,7 +53,7 @@ test('legacy PATH entries wait for the managed single-binary toolchain and reche
         const legacy = path.join(partial, executableName('teal-lsp'));
         await writeFile(legacy, 'legacy fixture'); await chmod(legacy, 0o755);
         const cli = path.join(managed, executableName('teal'));
-        await writeFile(cli, 'managed fixture'); await chmod(cli, 0o755);
+        await writeLocalToolchain(managed);
         process.env.PATH = partial;
         const resource = { fsPath: path.join(root, 'project/main.tl') } as import('vscode').Uri;
         environment.setManagedToolchainProvider(async uri => { assert.equal(uri, resource); return managed; });
@@ -73,7 +74,7 @@ test('a valid bundled toolchain remains available when the managed update cannot
         const bundled = path.join(root, 'bundled');
         await mkdir(bundled);
         const cli = path.join(bundled, executableName('teal'));
-        await writeFile(cli, 'bundled fixture'); await chmod(cli, 0o755);
+        await writeLocalToolchain(bundled);
         process.env.PATH = path.join(root, 'missing');
         configured = '';
         environment.setManagedToolchainProvider(async () => { throw new Error('offline'); });
@@ -93,7 +94,7 @@ test('bundled fallback honors each workspace pin and rechecks changes during pre
     const searchPath = process.env.PATH;
     try {
         const cli = path.join(root, executableName('teal'));
-        await writeFile(cli, 'bundled fixture'); await chmod(cli, 0o755);
+        await writeLocalToolchain(root);
         process.env.PATH = path.join(root, 'missing');
         const first = { fsPath: path.join(root, 'first') } as import('vscode').Uri;
         const second = { fsPath: path.join(root, 'second') } as import('vscode').Uri;
@@ -125,8 +126,7 @@ for (const change of ['release', 'path', 'missing release'] as const) {
             const oldDirectory = path.join(root, 'old'), newDirectory = path.join(root, 'new');
             for (const directory of [oldDirectory, newDirectory]) {
                 await mkdir(directory);
-                const cli = path.join(directory, executableName('teal'));
-                await writeFile(cli, 'fixture executable'); await chmod(cli, 0o755);
+                await writeLocalToolchain(directory);
             }
             process.env.PATH = path.join(root, 'missing');
             release = originalRelease;

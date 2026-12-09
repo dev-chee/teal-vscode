@@ -26,7 +26,7 @@ cargo build --release --locked --package teal --bin teal
 }
 ```
 
-请在 `d:\teal` 中执行构建命令。该目录应包含 `teal.exe`；语言服务、调试和格式化分别通过 `teal lsp`、`teal dap`、`teal fmt` 子命令提供。也可使用 Teal 分发目录，包含 `teal.exe`、`runtime/` 资源和标准包源码。使用集成终端调试时，工具链必须包含本项目配套的 DAP `console` 支持。
+请在 `d:\teal` 中执行构建命令。该目录应包含同一次构建的 `teal.exe`、`teal-lsp.exe`、`teal-dap.exe` 和 `teal-fmt.exe`。也可使用 Teal 分发目录，包含 `teal.exe`、`runtime/` 资源和标准包源码。使用集成终端调试时，工具链必须包含本项目配套的 DAP `console` 支持。
 
 配置为空时，按 PATH 顺序寻找第一个包含可执行 `teal` 的目录，不跨目录拼接版本。显式目录无效时直接提示，不回退 PATH。PATH 中的空项或相对目录不参与查找；变更系统 PATH 后需要重启 VSCode。
 
@@ -68,7 +68,7 @@ cargo build --release --locked --package teal --bin teal
 }
 ```
 
-该目录必须包含具有执行权限的 Linux `teal`；语言服务、调试和格式化使用它的 `lsp`、`dap`、`fmt` 子命令。WSL 配置使用 Linux 路径，不能填写 `d:\teal` 或使用 Windows `.exe` 工具链。运行和集成终端调试均在 WSL 内执行；托管安装也发生在 WSL 扩展宿主内。
+该目录必须包含有执行权限的 Linux `teal`、`teal-lsp`、`teal-dap` 和 `teal-fmt`。WSL 配置使用 Linux 路径，不能填写 `d:\teal` 或使用 Windows `.exe` 工具链。运行和集成终端调试均在 WSL 内执行；托管安装也发生在 WSL 扩展宿主内。
 
 ## 编辑
 
@@ -80,7 +80,7 @@ cargo build --release --locked --package teal --bin teal
 
 配套的 `teal lsp` 区分属性、函数与方法、参数、字段、枚举成员、类型和泛型参数，并标记常量与声明；字符串、插值及转义继续使用静态高亮。服务端更新需要重新构建对应环境的 `teal`，然后执行 **Teal: 重启语言服务器**；仅更新扩展不会替换本地工具链。
 
-Windows 本地启动语言服务器前会将 `teal.exe` 复制到临时目录后以 `lsp` 子命令运行，因此 `teal\target\release` 中的文件不会被语言服务器进程占用，构建期间可以直接替换它。
+Windows 本地启动语言服务器前会将 `teal-lsp.exe` 复制到临时目录后启动，因此 `teal\target\release` 中的文件不会被语言服务器进程占用，构建期间可以直接替换它。
 
 `teal.lsp.entryFiles` 可显式选择已登记或按约定发现的根分析文件，相对路径以所属工作区文件夹为基准。项目可以登记深层的 `[[bin]]` 和 `[[test]]` 目标，约定入口包括 `src/main.tl`、`src/lib.tl` 和 `tests/` 下的直接 `.tl` 文件。设为空数组时，服务端在诊断或查询时按需选择入口，普通模块沿所属声明树分析。
 

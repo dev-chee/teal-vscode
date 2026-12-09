@@ -1,0 +1,43 @@
+import { execFile } from 'node:child_process';
+import { stat } from 'node:fs/promises';
+import * as path from 'node:path';
+import * as vscode from 'vscode';
+import { isLocalTealDocument } from './documents';
+import { executable, isSupported } from './environment';
+
+/** 向当前工作区的格式化器发送内存正文，仅应用仍对应当前版本的完整编辑。 */
+export async function provideFormattingEdits(document: vscode.TextDocument, token: vscode.CancellationToken): Promise<vscode.TextEdit[]> {
+    if (!isSupported() || !vscode.workspace.isTrusted || !isLocalTealDocument(document) || token.isCancellationRequested) return [];
+    const version = document.version;
+    const source = document.getText();
+    const metadata = await stat(document.uri.fsPath).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return undefined;
+        throw error;
+    });
+    if (metadata && (metadata.mode & 0o222) === 0) return [];
+    const command = await executable('teal-fmt', document.uri);
+    if (document.isClosed || document.version !== version || token.isCancellationRequested) return [];
+
+    const cancellation = new AbortController();
+    const subscription = token.onCancellationRequested(() => cancellation.abort());
+    try {
+        const formatted = await new Promise<string>((resolve, reject) => {
+            const file = document.uri.fsPath;
+            const cwd = vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath ?? path.dirname(file);
+            const child = execFile(command, ['--stdin-filepath', file], {
+                cwd, windowsHide: true, encoding: 'utf8',
+                maxBuffer: 32 * 1024 * 1024, signal: cancellation.signal,
+            }, (error, stdout) => error ? reject(error) : resolve(stdout));
+            // CLI 可在读取配置失败时先退出；处理退出状态，同时消费关闭的管道错误。
+            child.stdin?.on('error', () => undefined);
+            child.stdin?.end(source, 'utf8');
+        });
+        if (document.isClosed || document.version !== version || token.isCancellationRequested || formatted === source) return [];
+        return [vscode.TextEdit.replace(new vscode.Range(document.positionAt(0), document.positionAt(source.length)), formatted)];
+    } catch (error) {
+        if (token.isCancellationRequested) return [];
+        throw error;
+    } finally {
+        subscription.dispose();
+    }
+}

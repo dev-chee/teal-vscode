@@ -128,11 +128,11 @@ test('Teal 0.4 native standard library ships the generated interfaces without im
     }
 });
 
-test('single-executable manifests bind the CLI and reject obsolete layouts', async t => {
+test('the manifest binds all four executables and rejects obsolete layouts', async t => {
     const root = await mkdtemp(path.join(tmpdir(), 'teal-distribution-'));
     t.after(() => rm(root, { recursive: true, force: true }));
     const files = [];
-    for (const name of ['teal.exe', 'toolchain.json']) {
+    for (const name of ['teal.exe', 'teal-fmt.exe', 'teal-lsp.exe', 'teal-dap.exe', 'toolchain.json']) {
         const bytes = Buffer.from(name === 'toolchain.json' ? '{}' : name);
         await writeFile(path.join(root, name), bytes);
         files.push({ path: name, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') });
@@ -145,7 +145,7 @@ test('single-executable manifests bind the CLI and reject obsolete layouts', asy
     const listing = files.map(file => `bundle/${file.path}`).join('\n');
     assert.doesNotThrow(() => validateToolchainArchiveListing(listing, 'win32-x64'));
     assert.throws(() => validateToolchainArchiveListing(listing + '\nbundle/libexec/teal-hosted.exe', 'win32-x64'));
-    for (const name of ['teal.exe', 'toolchain.json']) {
+    for (const name of ['teal.exe', 'teal-fmt.exe', 'teal-lsp.exe', 'teal-dap.exe', 'toolchain.json']) {
         await save(files.filter(file => file.path !== name));
         await assert.rejects(verifyToolchainDistribution(root, 'win32-x64'), /Missing toolchain executable or release metadata/);
     }

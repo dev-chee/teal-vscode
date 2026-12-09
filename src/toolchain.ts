@@ -3,8 +3,8 @@ import { constants } from 'node:fs';
 import { executableName } from './platform';
 import * as path from 'node:path';
 
-/** 当前发行版只有一个 `teal` 产品；LSP、DAP 等能力通过其子命令启动。 */
-export const toolNames = ['teal'] as const;
+/** 同一发行目录提供 CLI、格式化器、语言服务和调试适配器。 */
+export const toolNames = ['teal', 'teal-fmt', 'teal-lsp', 'teal-dap'] as const;
 export type ToolName = typeof toolNames[number];
 export interface Toolchain {
     directory: string;
@@ -22,7 +22,7 @@ export async function inspectToolchain(directory: string): Promise<Toolchain | u
                 if (!(await stat(executable)).isFile()) return;
                 if (process.platform !== 'win32') await access(executable, constants.X_OK);
                 tools[name] = executable;
-            } catch { /* 缺少 teal 时此目录不是可用工具链。 */ }
+            } catch { /* 缺少任一工具时此目录不是可用工具链。 */ }
         }));
         return { directory: canonical, tools };
     } catch {
@@ -34,13 +34,13 @@ export function isCompleteToolchain(toolchain: Toolchain | undefined): toolchain
     return toolchain !== undefined && toolNames.every((name) => toolchain.tools[name] !== undefined);
 }
 
-/** 显式目录优先；PATH 中选择一个包含 `teal` 的目录，不跨目录拼接。 */
+/** 显式目录优先；PATH 中选择一个含有全部工具的目录，不跨目录拼接。 */
 export async function resolveToolchain(configuredPath: string, searchPath = process.env.PATH ?? ''): Promise<Toolchain> {
     if (configuredPath.trim()) {
         if (!path.isAbsolute(configuredPath)) throw new Error('teal.toolchain.path must be an absolute directory.');
         const result = await inspectToolchain(configuredPath);
         if (!result) throw new Error(`Toolchain directory does not exist or cannot be read: ${configuredPath}`);
-        if (!isCompleteToolchain(result)) throw new Error(`Toolchain directory does not contain the teal executable: ${configuredPath}`);
+        if (!isCompleteToolchain(result)) throw new Error(`Toolchain directory does not contain all four Teal executables: ${configuredPath}`);
         return result;
     }
     for (const value of searchPath.split(path.delimiter)) {
@@ -51,7 +51,7 @@ export async function resolveToolchain(configuredPath: string, searchPath = proc
         if (!candidate) continue;
         if (isCompleteToolchain(candidate)) return candidate;
     }
-    throw new Error('No Teal toolchain found. Set teal.toolchain.path to a directory containing the teal executable.');
+    throw new Error('No Teal toolchain found. Set teal.toolchain.path to a directory containing all four Teal executables.');
 }
 
 /** Resolve explicit configuration first, then PATH, then verified fallback directories in order. */
@@ -73,7 +73,7 @@ export async function resolveToolchainWithFallbacks(
             if (isCompleteToolchain(fallback)) return fallback;
         } catch { /* Try the next verified fallback directory. */ }
     }
-    throw new Error('No Teal toolchain found. Run Teal: Install Toolchain or set teal.toolchain.path to a directory containing the teal executable.');
+    throw new Error('No Teal toolchain found. Run Teal: Install Toolchain or set teal.toolchain.path to a directory containing all four Teal executables.');
 }
 
 /** 保留托管工具链调用面；新的回退来源由 resolveToolchainWithFallbacks 按顺序处理。 */

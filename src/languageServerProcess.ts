@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 /** 保留本会话的子进程句柄，供协议关闭失败时回收。 */
 export function launchLanguageServer(command: string, cwd: string, env: NodeJS.ProcessEnv | undefined, log: (message: string) => void) {
-    const child = spawn(command, ['lsp'], { cwd, env, windowsHide: true });
+    const child = spawn(command, [], { cwd, env, windowsHide: true });
     const closed = new Promise<true>(resolve => child.once('close', () => resolve(true)));
     // spawn 失败由 ready 传给调用方；进程启动后的 I/O 或终止错误仍需消费。
     child.on('error', error => {

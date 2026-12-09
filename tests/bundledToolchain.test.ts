@@ -4,23 +4,26 @@ import { chmod, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
+import { toolNames } from '../src/toolchain';
 import { resolveBundledToolchain } from '../src/bundledToolchain';
 
 async function distribution(root: string): Promise<string> {
     const directory = path.join(root, 'dist', 'toolchain');
     await mkdir(directory, { recursive: true });
-    const executable = path.join(directory, 'teal');
     const formats = path.join(directory, 'toolchain.json');
     const runtime = path.join(directory, 'runtime', 'packages', 'std');
-    await writeFile(executable, 'fixture executable');
-    await chmod(executable, 0o755);
+    for (const tool of toolNames) {
+        const executable = path.join(directory, tool);
+        await writeFile(executable, 'fixture executable');
+        await chmod(executable, 0o755);
+    }
     await writeFile(formats, 'fixture formats');
     await mkdir(path.join(runtime, 'src'), { recursive: true });
     await writeFile(path.join(directory, 'runtime', 'packages', 'catalog.toml'), 'packages = ["std"]\n');
     await writeFile(path.join(runtime, 'package.toml'), 'modules = ["ui.tl"]\n');
     await writeFile(path.join(runtime, 'builtins.tli'), 'builtin global {}\n');
     await writeFile(path.join(runtime, 'src', 'ui.tl'), 'pub fn label() -> string { return "label"; }\n');
-    const names = ['teal', 'toolchain.json', 'runtime/packages/catalog.toml', 'runtime/packages/std/package.toml', 'runtime/packages/std/builtins.tli', 'runtime/packages/std/src/ui.tl'];
+    const names = [...toolNames, 'toolchain.json', 'runtime/packages/catalog.toml', 'runtime/packages/std/package.toml', 'runtime/packages/std/builtins.tli', 'runtime/packages/std/src/ui.tl'];
     const files = await Promise.all(names.map(async name => {
         const content = await readFile(path.join(directory, name));
         return { path: name, size: content.length, sha256: createHash('sha256').update(content).digest('hex') };

@@ -1,6 +1,7 @@
+import { writeLocalToolchain } from './helpers/localToolchain';
 import assert from 'node:assert/strict';
 import Module, { createRequire } from 'node:module';
-import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import * as path from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
@@ -20,6 +21,7 @@ const api = {
     Uri: { file: (fsPath: string) => ({ scheme: 'file', fsPath }) },
     window: { createOutputChannel: () => ({ appendLine() {}, dispose() {} }) },
     commands: { executeCommand: async () => {}, registerCommand: noop },
+    languages: { registerDocumentFormattingEditProvider: noop },
     debug: { registerDebugConfigurationProvider: noop, registerDebugAdapterDescriptorFactory: noop },
 };
 const loader = Module as unknown as { _load(request: string, parent: NodeModule | undefined, isMain?: boolean): unknown };
@@ -46,7 +48,7 @@ test('host fixture contexts can activate and resolve a managed toolchain without
         directory = path.join(root, 'managed');
         await mkdir(directory);
         const cli = path.join(directory, executableName('teal'));
-        await writeFile(cli, 'fixture, never executed'); await chmod(cli, 0o755);
+        await writeLocalToolchain(directory);
         process.env.PATH = path.join(root, 'missing');
         await extension.activate(toolchainTestContext(root, subscriptions));
         assert.equal(await environment.executable('teal'), cli);

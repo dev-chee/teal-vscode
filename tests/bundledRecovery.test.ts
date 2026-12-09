@@ -1,6 +1,7 @@
+import { writeLocalToolchain } from './helpers/localToolchain';
 import assert from 'node:assert/strict';
 import Module, { createRequire } from 'node:module';
-import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import * as path from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
@@ -70,8 +71,7 @@ for (const restoreFails of [false, true]) {
         try {
             for (const directory of [bundled, candidate]) {
                 await mkdir(directory);
-                const executable = path.join(directory, executableName('teal'));
-                await writeFile(executable, 'fixture, never executed'); await chmod(executable, 0o755);
+                await writeLocalToolchain(directory);
             }
             process.env.PATH = path.join(root, 'missing');
             environment.setManagedToolchainProvider(resource => manager.directory(resource));

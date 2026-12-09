@@ -3,6 +3,7 @@ import { resolveBundledToolchain } from './bundledToolchain';
 import { isSupported, requireExecution, setBundledToolchainProvider, setManagedToolchainProvider } from './environment';
 import { DebugAdapter, DebugConfigurations, debugFile, runFile } from './execution';
 import { isLocalTealDocument } from './documents';
+import { provideFormattingEdits } from './formatting';
 import { LanguageClients } from './languageClient';
 import { disposeLanguageServerExecutables } from './languageServerExecutable';
 import { Reporter } from './reporting';
@@ -26,6 +27,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const configuration = new DebugConfigurations();
     context.subscriptions.push(
         output,
+        vscode.languages.registerDocumentFormattingEditProvider({ language: 'teal', scheme: 'file' }, {
+            provideDocumentFormattingEdits: (document, _options, token) => reporter.guard(async () => provideFormattingEdits(document, token)),
+        }),
         vscode.workspace.onDidOpenTextDocument(document => {
             if (isLocalTealDocument(document)) void updater.documentsChanged().catch(error => output.appendLine(`[Toolchain activation] ${String(error)}`));
         }),

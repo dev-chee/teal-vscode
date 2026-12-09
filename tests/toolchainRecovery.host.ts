@@ -27,7 +27,7 @@ export async function run(): Promise<void> {
     let starts = 0;
     const closing = new Set<Promise<void>>();
     childProcess.spawn = ((...args: Parameters<typeof childProcess.spawn>) => {
-        const server = Array.isArray(args[1]) && args[1][0] === 'lsp';
+        const server = /(?:^|[-\\/])teal-lsp(?:\.exe)?$/.test(args[0]);
         if (server) {
             starts++;
             if (failOnce) {

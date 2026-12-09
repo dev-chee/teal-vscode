@@ -64,7 +64,7 @@ export class LanguageClients {
     private async start(group: Group): Promise<LanguageSession> {
         const config = vscode.workspace.getConfiguration('teal', group.folder.uri);
         const entryFiles = stringArray(config.get('lsp.entryFiles', []), 'teal.lsp.entryFiles').map((file) => path.resolve(group.root, file));
-        const sourceCommand = await executable('teal', group.folder.uri);
+        const sourceCommand = await executable('teal-lsp', group.folder.uri);
         const command = await stageLanguageServerExecutable(sourceCommand);
         const diagnostics = new LanguageDiagnostics<vscode.Uri, vscode.Diagnostic>(group.key, file => this.sessions.owner(file));
         let clientPaths: LanguagePaths | undefined;

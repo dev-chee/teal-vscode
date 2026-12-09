@@ -1,3 +1,4 @@
+import { toolNames } from '../src/toolchain';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -32,7 +33,7 @@ export async function run(): Promise<void> {
         assert.ok(vscode.workspace.isTrusted);
         const local = path.join(root, 'local');
         await mkdir(local);
-        for (const tool of ['teal']) {
+        for (const tool of toolNames) {
             const file = path.join(local, executableName(tool));
             await writeFile(file, 'fixture executable, never executed');
             await chmod(file, 0o755);
@@ -70,13 +71,13 @@ export async function run(): Promise<void> {
 
         const bundle = path.join(root, 'bundle');
         await mkdir(bundle, { recursive: true });
-        for (const tool of ['teal']) {
+        for (const tool of toolNames) {
             const file = path.join(bundle, executableName(tool));
             await writeFile(file, 'fixture executable, never executed');
             await chmod(file, 0o755);
         }
         const files = [];
-        for (const tool of ['teal']) {
+        for (const tool of toolNames) {
             const file = executableName(tool);
             const bytes = await readFile(path.join(bundle, file));
             files.push({ path: file, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') });

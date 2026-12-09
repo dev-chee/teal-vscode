@@ -10,7 +10,7 @@ import { runArguments } from '../src/configuration';
 import { prepareDebugConfiguration } from '../src/debugOptions';
 import { LanguageSessions, type LanguageGroup } from '../src/languageSessions';
 import { executableName } from '../src/platform';
-import { resolveToolchain } from '../src/toolchain';
+import { resolveToolchain, toolNames } from '../src/toolchain';
 import { ProtocolPeer } from './helpers/protocolPeer';
 
 const toolchain = process.env.TEAL_TOOLCHAIN_PATH;
@@ -21,7 +21,7 @@ const document = (file: string) => ({ path: file, uri: pathToFileURL(file).toStr
 test('CLI receives generated run arguments, Unicode arguments and synchronous terminal input', async () => {
     const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-cli-integration-')));
     try {
-        assert.deepEqual(Object.keys((await resolveToolchain(toolchain)).tools), ['teal']);
+        assert.deepEqual(Object.keys((await resolveToolchain(toolchain)).tools).sort(), [...toolNames].sort());
         const program = path.join(root, '中文 with spaces.tl');
         await writeFile(program, 'use std::system;\ntask main() -> i32 { let args = system::args(); if args[0] != "a b" { exit(17); } if args[1] != "中文" { exit(19); } if input() != "stdin value" { exit(18); } return 0; }\n');
         await writeFile(path.join(root, 'permissions.toml'), '[permissions]\nrules = []\n');
@@ -46,7 +46,7 @@ test('session coordination refreshes a real parent LSP after saving a nested dep
         groups: () => groups,
         report: (error) => errors.push(error),
         start: async (group) => {
-            const peer = new ProtocolPeer(teal, group.root, ['lsp']);
+            const peer = new ProtocolPeer(path.join(toolchain, executableName('teal-lsp')), group.root, []);
             peers.push({ group, peer });
             try {
                 await peer.request('initialize', { rootUri: pathToFileURL(group.root).toString(), capabilities: {}, initializationOptions: { entryFiles: [] } });
@@ -78,7 +78,7 @@ test('session coordination refreshes a real parent LSP after saving a nested dep
 test('normalized launch options reach real DAP and support stop, stack trace and continue', async () => {
     const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-dap-integration-')));
     const env = { ...process.env, TEAL_HOME: path.join(root, 'home') };
-    const peer = new ProtocolPeer(teal, root, ['dap'], env);
+    const peer = new ProtocolPeer(path.join(toolchain, executableName('teal-dap')), root, [], env);
     let child: ChildProcess | undefined;
     try {
         const program = path.join(root, 'main.tl');
