@@ -43,11 +43,11 @@ async function archive(root: string, name: string, defect?: Defect) {
         'runtime/templates/config.toml': '[permissions]\nrules = []\n',
     });
     await writeFile(path.join(bundle, 'manifest.json'), JSON.stringify(manifest));
-    if (defect === 'missing-runtime') await rm(path.join(bundle, 'runtime/packages/std/src/ui.tl'));
-    if (defect === 'corrupt-runtime') await writeFile(path.join(bundle, 'runtime/packages/std/src/ui.tl'), 'changed source');
+    if (defect === 'missing-runtime') await rm(path.join(bundle, 'runtime/docs/index.html'));
+    if (defect === 'corrupt-runtime') await writeFile(path.join(bundle, 'runtime/docs/index.html'), 'changed source');
     if (defect === 'runtime-link') {
-        await rm(path.join(bundle, 'runtime/packages/std/src/ui.tl'));
-        await fs.symlink(path.join(bundle, 'toolchain.json'), path.join(bundle, 'runtime/packages/std/src/ui.tl'));
+        await rm(path.join(bundle, 'runtime/docs/index.html'));
+        await fs.symlink(path.join(bundle, 'toolchain.json'), path.join(bundle, 'runtime/docs/index.html'));
     }
     if (defect === 'source-file') await writeFile(path.join(bundle, 'compiler.rs'), 'fn main() {}');
     if (defect === 'source-directory') {
@@ -78,7 +78,7 @@ function context(root: string): ExtensionContext {
 }
 const statePath = (ctx: ExtensionContext) => path.join(ctx.globalStorageUri.fsPath, 'managed-toolchain/current.json');
 
-test('real installer selects runtime sources with the complete release and reuses a validated cache', async t => {
+test('real installer selects the complete release and reuses its verified resources', async t => {
     const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-install-entry-')));
     try {
         const valid = await archive(root, 'complete-v1');
@@ -96,7 +96,7 @@ test('real installer selects runtime sources with the complete release and reuse
         const installed = await installManagedToolchain(ctx, 'latest', nativeTarget);
         assert.equal(installed.release, 'toolchain-v1.0.0');
         assert.equal(await readFile(path.join(installed.directory, 'toolchain.json'), 'utf8'), 'metadata complete-v1');
-        assert.match(await readFile(path.join(installed.directory, 'runtime/packages/std/src/ui.tl'), 'utf8'), /pub fn label/);
+        assert.match(await readFile(path.join(installed.directory, 'runtime/docs/index.html'), 'utf8'), /Teal manual/);
         assert.equal(await readFile(path.join(installed.directory, 'runtime/config/config.toml'), 'utf8'), '');
         assert.equal(await loadManagedToolchain(ctx), installed.directory);
         assert.equal(await loadManagedToolchain(ctx, 'toolchain-v1.0.0'), installed.directory);
@@ -141,7 +141,7 @@ test('real installer repairs corrupt metadata and empty executables in a same-ta
         });
         const ctx = context(root);
         const installed = await installManagedToolchain(ctx, 'latest', nativeTarget);
-        for (const file of ['toolchain.json', executableName('teal'), 'runtime/packages/std/src/ui.tl']) {
+        for (const file of ['toolchain.json', executableName('teal'), 'runtime/docs/index.html']) {
             await writeFile(path.join(installed.directory, file), '');
             assert.equal(await loadManagedToolchain(ctx), undefined, file);
             const repaired = await installManagedToolchain(ctx, 'latest', nativeTarget);

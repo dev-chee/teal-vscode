@@ -3,10 +3,8 @@ const { mkdir, writeFile } = require('node:fs/promises');
 const path = require('node:path');
 
 const runtimeResources = {
-    'runtime/packages/catalog.toml': 'packages = ["std"]\n',
-    'runtime/packages/std/package.toml': 'modules = ["ui.tl"]\n',
-    'runtime/packages/std/builtins.tli': 'builtin global {}\n',
-    'runtime/packages/std/src/ui.tl': 'pub fn label() -> string { return "label"; }\n',
+    'runtime/config/config.toml': 'version = 17\n',
+    'runtime/docs/index.html': '<h1>Teal manual</h1>\n',
 };
 
 /** 将当前分发契约必需的 runtime 资源及其摘要加入夹具清单。 */
