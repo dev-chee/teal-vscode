@@ -8,15 +8,18 @@ const distribution = require('./toolchain-targets.json');
 // 同一份完整性清单覆盖所有工具入口。
 const tools = ['teal', 'teal-fmt', 'teal-lsp', 'teal-dap'];
 const standardManifest = 'runtime/packages/std/package.toml';
-const dataManifest = 'runtime/packages/data/package.toml';
-const networkManifest = 'runtime/packages/net/package.toml';
-const deviceManifest = 'runtime/packages/device/package.toml';
-const installationConfig = 'runtime/config/config.toml';
 // 此制品版本首次要求独立 data 功能包，声明预览由语言服务器生成。
-const dataPackageProgramVersion = 85;
-const netPackageProgramVersion = 86;
-const devicePackageProgramVersion = 87;
-const requiredRuntime = ['runtime/packages/catalog.toml', standardManifest];
+const featurePackageProgramVersion = 85;
+const retiredStandardPackageVersion = 89;
+const featureResources = [
+    [85, 'runtime/packages/data/package.toml'],
+    [86, 'runtime/packages/net/package.toml'],
+    [86, 'runtime/config/config.toml'],
+    [87, 'runtime/packages/device/package.toml'],
+    [88, 'runtime/packages/system/package.toml'],
+    [89, 'runtime/packages/agents/package.toml'],
+    [89, 'runtime/packages/core/package.toml'],
+];
 const generatedStandardInterfaces = ['runtime/packages/std/src/builtin.tli', 'runtime/packages/std/src/host.tli',
     'runtime/packages/std/src/agentic.tli'];
 const runtimeExtensions = new Set(['.tl', '.tli', '.toml', '.json', '.md', '.txt', '.bin']);
@@ -224,27 +227,26 @@ async function verifyToolchainDistribution(directory, target) {
     if (actual.size !== seen.size + 1 || [...seen.keys()].some(name => !actual.has(name))) {
         throw new Error('Missing distribution files.');
     }
-    if (requiredRuntime.some(name => !seen.has(name))) throw new Error('Missing runtime resources or Teal sources.');
+    if (!seen.has('runtime/packages/catalog.toml')) throw new Error('Missing runtime resources or Teal sources.');
     const formats = manifest.formatVersion === 3
         ? JSON.parse(await readFile(path.join(root, 'toolchain.json'), 'utf8')) : undefined;
-    const hasDataPackage = Number.isSafeInteger(formats?.nativeProgram) && formats.nativeProgram >= dataPackageProgramVersion;
-    if (hasDataPackage && !seen.has(dataManifest)) throw new Error('Missing runtime resources or Teal sources.');
-    if (hasDataPackage && formats.nativeProgram >= netPackageProgramVersion
-        && (!seen.has(networkManifest) || !seen.has(installationConfig))) {
+    const programVersion = Number.isSafeInteger(formats?.nativeProgram) ? formats.nativeProgram : 0;
+    if (featureResources.some(([since, name]) => programVersion >= since && !seen.has(name))) {
         throw new Error('Missing runtime resources or Teal sources.');
     }
-    if (hasDataPackage && formats.nativeProgram >= devicePackageProgramVersion && !seen.has(deviceManifest)) {
-        throw new Error('Missing runtime resources or Teal sources.');
-    }
-    const generatedInterfaces = generatedStandardInterfaces.every(name => seen.has(name));
-    const sourceLibrary = (seen.has('runtime/packages/std/builtins.tli')
-        || generatedInterfaces && seen.has('runtime/packages/std/src/lib.tl'))
-        && [...seen.keys()].some(name => name.startsWith('runtime/packages/') && name.endsWith('.tl'));
-    // 现行 std 清单用 edition 字段，工具链从内嵌标准目录装配其逻辑库根。
-    const nativeLibrary = (hasDataPackage || generatedInterfaces)
-        && /^edition\s*=\s*"[^"\r\n]+"\s*(?:#.*)?$/m.test(await readFile(path.join(root, standardManifest), 'utf8'));
-    if (!sourceLibrary && !nativeLibrary) {
-        throw new Error('Missing runtime resources or Teal sources.');
+    if (programVersion >= retiredStandardPackageVersion) {
+        if ([...seen.keys()].some(name => name.startsWith('runtime/packages/std/'))) {
+            throw new Error('Distribution contains the retired std package.');
+        }
+    } else {
+        if (!seen.has(standardManifest)) throw new Error('Missing runtime resources or Teal sources.');
+        const generatedInterfaces = generatedStandardInterfaces.every(name => seen.has(name));
+        const sourceLibrary = (seen.has('runtime/packages/std/builtins.tli')
+            || generatedInterfaces && seen.has('runtime/packages/std/src/lib.tl'))
+            && [...seen.keys()].some(name => name.startsWith('runtime/packages/') && name.endsWith('.tl'));
+        const nativeLibrary = (programVersion >= featurePackageProgramVersion || generatedInterfaces)
+            && /^edition\s*=\s*"[^"\r\n]+"\s*(?:#.*)?$/m.test(await readFile(path.join(root, standardManifest), 'utf8'));
+        if (!sourceLibrary && !nativeLibrary) throw new Error('Missing runtime resources or Teal sources.');
     }
     await mapLimit(manifest.files, hashingConcurrency, async file => {
         const resource = path.join(root, file.path);
