@@ -250,7 +250,7 @@
             "properties": {
               "program": {
                 "type": "string",
-                "description": "Teal source file.",
+                "description": "Ordinary Teal program source or compiled artifact. To debug an Agent application, attach to its SDK host.",
                 "default": "${file}"
               },
               "cwd": {
@@ -329,7 +329,7 @@
               "host": {
                 "type": "string",
                 "default": "127.0.0.1",
-                "description": "IP address of the debuggee."
+                "description": "Loopback IP address of the debuggee or Agent SDK host."
               },
               "port": {
                 "type": "integer",
