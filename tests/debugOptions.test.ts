@@ -3,35 +3,30 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
-import { prepareDebugConfiguration, resolvePermissionFile, runtimeTiers, validateLaunchOptions } from '../src/debugOptions';
+import { prepareDebugConfiguration, resolvePermissionFile, validateLaunchOptions } from '../src/debugOptions';
 
 test('launch.json completion advertises the current DAP contract', async () => {
     const manifest = JSON.parse(await readFile(path.join(__dirname, '../../package.json'), 'utf8'));
     const properties = manifest.contributes.debuggers[0].configurationAttributes.launch.properties;
-    assert.deepEqual(properties.tier.enum, [...runtimeTiers]);
-    assert.equal(properties.tier.default, 'agentic');
     assert.equal(properties.permissionFile.type, 'string');
-    for (const field of ['runtimeProfile', 'allowCapabilities', 'allowReadFiles', 'allowReadDirectories',
+    for (const field of ['tier', 'runtimeProfile', 'allowCapabilities', 'allowReadFiles', 'allowReadDirectories',
         'allowWriteFiles', 'allowWriteDirectories', 'allowExecutables', 'allowEnvironment']) {
         assert.ok(!(field in properties), `${field} must not be offered by launch.json completion`);
     }
 });
 
-test('launch accepts current tiers, permission files, lint levels and program arguments', () => {
+test('launch accepts permission files, lint levels and program arguments', () => {
     validateLaunchOptions({});
-    for (const tier of runtimeTiers) {
-        const config = {
-            tier, permissionFile: '权限 with spaces.toml', args: ['--flag', '中文 argument'],
-            allow: ['unused_variable'], warn: [], deny: [], forbid: [], compilerDebug: false, stopOnEntry: true,
-        };
-        const original = structuredClone(config);
-        validateLaunchOptions(config);
-        assert.deepEqual(config, original);
-    }
+    const config = {
+        permissionFile: '权限 with spaces.toml', args: ['--flag', '中文 argument'],
+        allow: ['unused_variable'], warn: [], deny: [], forbid: [], compilerDebug: false, stopOnEntry: true,
+    };
+    const original = structuredClone(config);
+    validateLaunchOptions(config);
+    assert.deepEqual(config, original);
 });
 
 test('launch rejects removed authorization fields even when empty or combined with permissionFile', () => {
-    assert.throws(() => validateLaunchOptions({ runtimeProfile: 'native', tier: 'hosted' }), /runtimeProfile.*use tier/);
     for (const field of [
         'allowCapabilities', 'allowReadFiles', 'allowReadDirectories', 'allowWriteFiles',
         'allowWriteDirectories', 'allowExecutables', 'allowEnvironment', 'allowModules',
@@ -45,9 +40,11 @@ test('launch rejects removed authorization fields even when empty or combined wi
     }
 });
 
-test('launch rejects invalid tiers and malformed options before passing them to DAP', () => {
-    for (const tier of ['core', 'native', 'web', 'agent', '', null, undefined, 1]) {
-        assert.throws(() => validateLaunchOptions({ tier }), /tier must be/);
+test('launch rejects removed tier fields and malformed options before passing them to DAP', () => {
+    for (const field of ['tier', 'runtimeProfile']) {
+        for (const value of ['embedded', 'hosted', 'agentic', null, undefined]) {
+            assert.throws(() => validateLaunchOptions({ [field]: value }), new RegExp(`${field} was removed`));
+        }
     }
     for (const permissionFile of ['', '  ', null, undefined, [], true]) {
         assert.throws(() => validateLaunchOptions({ permissionFile }), /permissionFile must be/);

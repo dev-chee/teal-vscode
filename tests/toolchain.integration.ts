@@ -84,14 +84,14 @@ test('normalized launch options reach real DAP and support stop, stack trace and
         const program = path.join(root, 'main.tl');
         await writeFile(program, 'task main() -> i32 { let value = 1; print(value); return 0; }\n');
         await writeFile(path.join(root, 'permissions.toml'), '[permissions]\nrules = []\n');
-        const config = await prepareDebugConfiguration({ type: 'teal', request: 'launch', name: 'probe', program, tier: 'hosted', permissionFile: 'permissions.toml', stopOnEntry: true }, { baseDirectory: root, documents: [] });
+        const config = await prepareDebugConfiguration({ type: 'teal', request: 'launch', name: 'probe', program, permissionFile: 'permissions.toml', stopOnEntry: true }, { baseDirectory: root, documents: [] });
         await peer.response(peer.dap('initialize', { adapterID: 'teal', supportsRunInTerminalRequest: true }));
         const seq = peer.dap('launch', config);
         const terminal = await peer.wait((message) => message.type === 'request' && message.command === 'runInTerminal');
         const args = terminal.arguments?.args;
         assert.ok(args);
         assert.equal(terminal.arguments?.kind, 'integrated');
-        assert.equal(args[args.indexOf('--tier') + 1], 'hosted');
+        assert.ok(!args.includes('--tier'));
         assert.equal(args[args.indexOf('--permission-file') + 1], path.join(root, 'permissions.toml'));
         child = spawn(args[0], args.slice(1), { cwd: terminal.arguments?.cwd, env, stdio: 'ignore' });
         const exited = once(child, 'exit');

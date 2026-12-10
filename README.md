@@ -125,17 +125,16 @@ Windows 本地启动语言服务器前会将 `teal-lsp.exe` 复制到临时目�
         "cwd": "${workspaceFolder}",
         "args": [],
         "console": "integratedTerminal",
-        "stopOnEntry": false,
-        "tier": "agentic"
+        "stopOnEntry": false
     }]
 }
 ```
 
 支持断点、继续/暂停、单步进入/越过/跳出、调用栈、局部变量、复合值展开、监视、变量修改及未处理 RuntimeError 的异常断点。Teal 0.2.0 使用 `Result<T, RuntimeError>` 表达可返回的错误。`console` 可选 `integratedTerminal` 或 `externalTerminal`；插件默认使用集成终端，调试进程的输入输出属于该终端。
 
-Launch 支持 `tier`（`embedded`、`hosted`、`agentic`，省略时默认 `agentic`）、`permissionFile`、lint 数组 `allow`/`warn`/`deny`/`forbid`，以及 `compilerDebug`。`permissionFile` 指向已有的权限规则 TOML 文件，相对路径以 `cwd` 为基准；格式和规则由当前工具链校验。未指定时使用工具链的工作区权限配置。`allow` 等数组仅配置 lint，不授予宿主权限。DAP 没有批准交互通道，需要询问的操作会被拒绝。
+Launch 支持 `permissionFile`、lint 数组 `allow`/`warn`/`deny`/`forbid`，以及 `compilerDebug`。`permissionFile` 指向已有的权限规则 TOML 文件，相对路径以 `cwd` 为基准。工具链校验文件格式和规则，默认使用工作区权限配置。DAP 会拒绝需要交互批准的操作。
 
-旧 `runtimeProfile` 已移除，请改为 `tier`；`core`/`native`/`web` 不是有效层级。旧 `allowCapabilities`、`allowReadFiles`、`allowReadDirectories`、`allowWriteFiles`、`allowWriteDirectories`、`allowExecutables`、`allowEnvironment` 已移除，请改用 `permissionFile`。扩展会明确拒绝旧字段，不进行隐式转换。CLI 的旧 `--runtime-profile` 也应改为 `--tier`。
+更新现有 `launch.json` 时，删除 `tier` 和 `runtimeProfile`。调试进程按程序入口的可达调用检查 Host 绑定。旧 `allowCapabilities`、`allowReadFiles`、`allowReadDirectories`、`allowWriteFiles`、`allowWriteDirectories`、`allowExecutables` 和 `allowEnvironment` 统一迁移到 `permissionFile` 中的规则。
 
 程序入口为 `fn main() -> i32` 或 `task main() -> i32`。调试固定关闭优化并生成调试信息。求值受服务端限制，不能通过监视表达式调用用户函数、宿主或 FFI。不调试运行请使用插件运行命令，而非 Ctrl+F5。
 
@@ -144,7 +143,7 @@ Launch 支持 `tier`（`embedded`、`hosted`、`agentic`，省略时默认 `agen
 先使用同一工具链在目标环境启动 debuggee：
 
 ```powershell
-teal dap --debuggee --listen 127.0.0.1:4711 --token YOUR_RANDOM_SECRET --program program.tl
+teal-dap --debuggee --listen 127.0.0.1:4711 --token YOUR_RANDOM_SECRET --program program.tl
 ```
 
 然后使用以下配置，运行时输入对应 token：

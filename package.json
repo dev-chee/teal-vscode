@@ -314,16 +314,6 @@
                 "default": [],
                 "description": "编译器 lint 名称，不是宿主权限。"
               },
-              "tier": {
-                "type": "string",
-                "enum": [
-                  "embedded",
-                  "hosted",
-                  "agentic"
-                ],
-                "default": "agentic",
-                "description": "运行层级，仅控制可用功能，不授予权限。省略时由 DAP 使用 agentic。"
-              },
               "permissionFile": {
                 "type": "string",
                 "description": "权限规则 TOML 文件；相对路径以 cwd 为基准。未指定时使用工具链的工作区权限配置。"

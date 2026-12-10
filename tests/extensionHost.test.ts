@@ -107,7 +107,7 @@ export function run(): Promise<void> {
             );
         });
 
-        test('resolves tier and permissionFile using debug cwd and rejects legacy launch options', async () => {
+        test('resolves permissionFile using debug cwd and rejects legacy launch options', async () => {
             const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-vscode-launch-')));
             try {
                 const source = path.join(root, 'main.tl');
@@ -115,18 +115,15 @@ export function run(): Promise<void> {
                 await writeFile(source, 'task main() -> i32 { return 0; }\n');
                 await writeFile(permissionFile, '[permissions]\nrules = []\n');
                 const configurations = new DebugConfigurations();
-                for (const tier of ['embedded', 'hosted', 'agentic']) {
-                    const config = await configurations.resolveDebugConfigurationWithSubstitutedVariables(undefined, {
-                        type: 'teal', request: 'launch', name: 'current', program: source,
-                        cwd: root, console: 'integratedTerminal', tier, permissionFile: path.basename(permissionFile),
-                        allow: ['unused_variable'], args: ['中文 argument'],
-                    });
-                    assert.equal(config.tier, tier);
-                    assert.equal(config.permissionFile, permissionFile);
-                    assert.deepEqual(config.allow, ['unused_variable']);
-                    assert.deepEqual(config.args, ['中文 argument']);
-                }
-                for (const removed of [{ runtimeProfile: 'native' }, { allowCapabilities: [] }, { allowReadFiles: [] }]) {
+                const config = await configurations.resolveDebugConfigurationWithSubstitutedVariables(undefined, {
+                    type: 'teal', request: 'launch', name: 'current', program: source,
+                    cwd: root, console: 'integratedTerminal', permissionFile: path.basename(permissionFile),
+                    allow: ['unused_variable'], args: ['中文 argument'],
+                });
+                assert.equal(config.permissionFile, permissionFile);
+                assert.deepEqual(config.allow, ['unused_variable']);
+                assert.deepEqual(config.args, ['中文 argument']);
+                for (const removed of [{ tier: 'hosted' }, { runtimeProfile: 'native' }, { allowCapabilities: [] }, { allowReadFiles: [] }]) {
                     await assert.rejects(configurations.resolveDebugConfigurationWithSubstitutedVariables(undefined, {
                         type: 'teal', request: 'launch', name: 'legacy', ...removed,
                     }), /was removed/);
@@ -481,7 +478,7 @@ export function run(): Promise<void> {
                 assert.equal(await vscode.debug.startDebugging(undefined, {
                     type: 'teal', request: 'launch', name: 'DAP integration', program: source,
                     cwd: root, console: 'integratedTerminal', stopOnEntry: true,
-                    tier: 'hosted', permissionFile: 'permissions.toml',
+                    permissionFile: 'permissions.toml',
                 }), true, 'VS Code must accept the Teal launch configuration');
                 const deadline = Date.now() + 35_000;
                 while (!stopped[0] && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 200));

@@ -4,11 +4,11 @@ import { isIP } from 'node:net';
 import { stringArray } from './configuration';
 import { saveProgram, type SourceDocument } from './documents';
 
-export const runtimeTiers = ['embedded', 'hosted', 'agentic'] as const;
-
 /** 在读取程序或启动适配器前拒绝已移除的协议字段，避免旧授权被静默忽略。 */
 export function validateLaunchOptions(config: Record<string, unknown>): void {
-    if ('runtimeProfile' in config) throw new Error('Teal runtimeProfile was removed; use tier (embedded, hosted, agentic).');
+    for (const field of ['tier', 'runtimeProfile']) {
+        if (field in config) throw new Error(`Teal ${field} was removed. Remove it from the launch configuration.`);
+    }
     for (const field of [
         'allowCapabilities', 'allowReadFiles', 'allowReadDirectories', 'allowWriteFiles',
         'allowWriteDirectories', 'allowExecutables', 'allowEnvironment', 'allowModules',
@@ -17,9 +17,6 @@ export function validateLaunchOptions(config: Record<string, unknown>): void {
     }
     for (const field of ['entry', 'entryPoints', 'features', 'extensions', 'env']) {
         if (field in config) throw new Error(`Teal launch does not support ${field}.`);
-    }
-    if ('tier' in config && !runtimeTiers.some((tier) => tier === config.tier)) {
-        throw new Error('Teal tier must be embedded, hosted, or agentic.');
     }
     if ('permissionFile' in config && (typeof config.permissionFile !== 'string' || !config.permissionFile.trim())) {
         throw new Error('Teal permissionFile must be a nonempty file path.');
