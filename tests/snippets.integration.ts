@@ -14,7 +14,7 @@ test('module import and entry point snippets compile together', async () => {
     assert.equal(imports.length, 1, 'offer the current use keyword');
     assert.ok(!definitions.some(snippet => snippet.prefix === 'import'), 'do not offer the removed keyword');
     const host = definitions.find(snippet => snippet.prefix === 'host');
-    assert.ok(host, 'offer a host module import snippet');
+    assert.ok(host, 'offer a typed host declaration snippet');
     const expanded = [...imports[0].body, ...host.body].join('\n').replace(/\$\{\d+:([^}]*)\}/g, '$1').replace(/\$\d+/g, '');
     // 发行清单 v1 对应发布流水线仍固定的单文件工具链。
     const manifest = await readFile(path.join(toolchain, 'manifest.json'), 'utf8')
@@ -23,7 +23,7 @@ test('module import and entry point snippets compile together', async () => {
     for (const prefix of ['main', 'taskmain']) {
         const entry = definitions.find(snippet => snippet.prefix === prefix);
         assert.ok(entry, `offer a ${prefix} snippet`);
-        const source = `${expanded}\n${entry.body.join('\n').replace('$0', 'print(json::has("[]", ""));')}\n`;
+        const source = `mod helpers { pub fn value() -> i32 { 42 } }\n${expanded}\n${entry.body.join('\n').replace('$0', 'print(native::add(util::value(), 1));')}\n`;
         const result: SpawnSyncReturns<string> = spawnSync(path.join(toolchain, executableName('teal')), [check, '--code', source], { encoding: 'utf8', timeout: 20_000 });
         assert.ifError(result.error);
         assert.equal(result.status, 0, result.stderr);
