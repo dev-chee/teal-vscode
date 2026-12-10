@@ -1,5 +1,4 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { once } from 'node:events';
 
 export interface ProtocolMessage {
     id?: number;
@@ -20,6 +19,7 @@ export interface ProtocolMessage {
 /** 测试真实 LSP/DAP 的 Content-Length 协议，不依赖编辑器宿主。 */
 export class ProtocolPeer {
     readonly process: ChildProcessWithoutNullStreams;
+    private readonly closed: Promise<void>;
     private buffer = Buffer.alloc(0);
     private readonly messages: ProtocolMessage[] = [];
     private readonly waiters: Array<{ matches: (message: ProtocolMessage) => boolean; resolve: (message: ProtocolMessage) => void; reject: (error: Error) => void }> = [];
@@ -28,6 +28,8 @@ export class ProtocolPeer {
 
     constructor(executable: string, cwd: string, args: readonly string[] = [], env: NodeJS.ProcessEnv = process.env) {
         this.process = spawn(executable, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+        // Windows 的安装入口会转发给实际工具，两个进程可能同时持有协议管道。
+        this.closed = new Promise((resolve) => this.process.once('close', () => resolve()));
         this.process.stderr.resume();
         this.process.on('error', (error) => this.fail(error));
         this.process.on('exit', () => this.fail(new Error('Protocol process exited')));
@@ -96,11 +98,13 @@ export class ProtocolPeer {
     }
 
     async dispose(): Promise<void> {
-        if (this.process.exitCode !== null || this.process.signalCode !== null) return;
-        const exited = once(this.process, 'exit');
+        if (this.process.exitCode !== null || this.process.signalCode !== null) {
+            await this.closed;
+            return;
+        }
         this.process.kill();
         const timer = setTimeout(() => { this.process.kill('SIGKILL'); }, 2_000);
-        try { await exited; }
+        try { await this.closed; }
         finally { clearTimeout(timer); }
     }
 }
