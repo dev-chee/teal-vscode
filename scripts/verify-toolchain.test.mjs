@@ -138,6 +138,7 @@ test('current distributions ship feature manifests and generate declaration prev
         'teal-dap.exe': 'debug adapter',
         'toolchain.json': '{"nativeProgram":86}',
         'runtime/config/config.toml': 'version = 17\n',
+        'runtime/docs/index.html': '<h1>Teal manual</h1>',
         'runtime/packages/catalog.toml': 'packages = ["data", "net", "std"]\n',
         'runtime/packages/std/package.toml': 'name = "std"\nedition = "2026"\n',
         'runtime/packages/data/package.toml': 'name = "data"\nedition = "2026"\n',
@@ -218,8 +219,10 @@ test('inferred archive directories preserve path, root, duplicate and layout res
 test('archive listings allow runtime Teal sources and reject implementation files and links', () => {
     const valid = 'bundle/\nbundle/teal\nbundle/runtime/\nbundle/runtime/packages/\nbundle/runtime/packages/std/src/ui.tl\n';
     assert.doesNotThrow(() => validateLinuxListing(valid));
+    assert.doesNotThrow(() => validateLinuxListing(`${valid}bundle/runtime/docs/index.html\n`));
     for (const file of ['compiler.rs', 'runtime/compiler.rs', 'runtime/build.py', 'runtime/Cargo.toml',
-        'runtime/.git/config.toml', 'runtime/../source.tl', 'runtime/target/source.tl']) {
+        'runtime/.git/config.toml', 'runtime/../source.tl', 'runtime/target/source.tl', 'runtime/config/index.html',
+        'runtime/docs/implementation.tl']) {
         assert.throws(() => validateLinuxListing(`${valid}bundle/${file}\n`));
     }
     assert.doesNotThrow(() => validateToolchainArchiveTypes('drwxr-xr-x root\n-rw-r--r-- root/runtime/source.tl\n'));

@@ -17,6 +17,8 @@ const netPackageProgramVersion = 86;
 const requiredRuntime = ['runtime/packages/catalog.toml', standardManifest];
 const generatedStandardInterfaces = ['runtime/packages/std/src/builtin.tli', 'runtime/packages/std/src/host.tli',
     'runtime/packages/std/src/agentic.tli'];
+const runtimeExtensions = new Set(['.tl', '.tli', '.toml', '.json', '.md', '.txt', '.bin']);
+const manualExtensions = new Set(['.html', '.md', '.json']);
 const validationConcurrency = 16;
 const hashingConcurrency = 8;
 
@@ -85,10 +87,11 @@ async function hashFile(file) {
 
 /** Teal 源码及运行资源可分发，Rust、构建输入和隐藏缓存不可分发。 */
 function allowedRuntimeFile(name) {
+    const allowedExtensions = name.startsWith('runtime/docs/') ? manualExtensions : runtimeExtensions;
     return name.startsWith('runtime/')
         && name.split('/').every(part => part && !part.startsWith('.') && !/[\\:\0]/.test(part)
             && !['target', 'node_modules', 'Cargo.toml', 'Cargo.lock'].includes(part))
-        && ['.tl', '.tli', '.toml', '.json', '.md', '.txt', '.bin'].includes(path.posix.extname(name));
+        && allowedExtensions.has(path.posix.extname(name));
 }
 
 /** 嵌套资源需要在解压前拒绝链接和特殊文件，防止后续条目通过链接写出暂存目录。 */
