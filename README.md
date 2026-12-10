@@ -112,7 +112,8 @@ Windows 本地启动语言服务器前会将 `teal-lsp.exe` 复制到临时目�
 
 ## 调试
 
-执行 **Teal: 调试当前文件**，或在“运行和调试”中选择 Teal。也可建立 `.vscode/launch.json`：
+普通程序可执行 **Teal: 调试当前文件**，或在“运行和调试”中选择 Teal。也可建立
+`.vscode/launch.json`。
 
 ```json
 {
@@ -140,13 +141,16 @@ Launch 支持 `permissionFile`、lint 数组 `allow`/`warn`/`deny`/`forbid`，�
 
 ### Attach
 
-先使用同一工具链在目标环境启动 debuggee：
+普通程序也可以由同一工具链在目标环境启动 debuggee。
 
 ```powershell
 teal-dap --debuggee --listen 127.0.0.1:4711 --token YOUR_RANDOM_SECRET --program program.tl
 ```
 
-然后使用以下配置，运行时输入对应 token：
+Agent 应用由 Rust 宿主通过 `teal-agent-sdk` 启动。宿主启用 `dap-attach` 后，使用它公布的回环端口
+和本次调试 token。断开调试连接会释放所有调试暂停，应用继续运行。
+
+以下配置在连接时提示输入 token。
 
 ```json
 {
@@ -168,7 +172,8 @@ teal-dap --debuggee --listen 127.0.0.1:4711 --token YOUR_RANDOM_SECRET --program
 }
 ```
 
-`host` 必须是 IP 地址。Attach 线路有 token 认证但没有 TLS，远程连接应使用 SSH 隧道；插件不提供远程源码路径映射。插件不记录调试 token。
+`host` 使用回环 IP 地址。远程连接通过 SSH 隧道转发到本机回环端点。插件不提供远程源码路径映射，
+也不记录调试 token。
 
 ## 开发与验证
 

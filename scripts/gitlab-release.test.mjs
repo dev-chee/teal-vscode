@@ -131,7 +131,7 @@ test('retrying the same successful commit reuses its annotated version and sourc
         const sourceTag = `toolchain-v${selected.version}`;
         const request = api.request;
         const list = api.list;
-        let sourceTree = [{ type: 'blob', path: 'runtime/packages/std/src/host.tli' }];
+        let sourceTree = [{ type: 'blob', path: 'retired/host.tli' }];
         api.list = route => route.includes('/repository/tree?') ? sourceTree : list(route);
         api.request = route => {
             if (route.endsWith(`/repository/tags/${sourceTag}`)) return { name: sourceTag, commit: { id: selected.sha },
@@ -146,7 +146,7 @@ test('retrying the same successful commit reuses its annotated version and sourc
         await assert.rejects(prepareRelease(input), /Set TEAL_SOURCE_TAG/);
         input.sourceTag = sourceTag;
         await assert.rejects(prepareRelease(input), /retired \.tli/);
-        sourceTree = [{ type: 'blob', path: 'runtime/packages/std/package.toml' }];
+        sourceTree = [{ type: 'blob', path: 'packages/system/package.toml' }];
         const first = await prepareRelease(input);
         assert.equal(first.extension.tag, 'v1.2.4');
         assert.equal(git('tag', '--points-at', 'HEAD'), '', 'preparation must not tag an unbuilt commit');

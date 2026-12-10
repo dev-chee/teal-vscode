@@ -7,8 +7,9 @@ const path = require('node:path');
 const distribution = require('./toolchain-targets.json');
 // 同一份完整性清单覆盖所有工具入口。
 const tools = ['teal', 'teal-fmt', 'teal-lsp', 'teal-dap'];
-const standardManifest = 'runtime/packages/std/package.toml';
-const requiredRuntime = ['runtime/packages/catalog.toml', standardManifest];
+const installationConfig = 'runtime/config/config.toml';
+const runtimeExtensions = new Set(['.tl', '.tlm', '.toml', '.json', '.md', '.txt', '.bin']);
+const manualExtensions = new Set(['.html', '.md', '.json']);
 const validationConcurrency = 16;
 const hashingConcurrency = 8;
 
@@ -77,10 +78,12 @@ async function hashFile(file) {
 
 /** Teal 源码及运行资源可分发，Rust、构建输入和隐藏缓存不可分发。 */
 function allowedRuntimeFile(name) {
+    const allowedExtensions = name.startsWith('runtime/docs/') ? manualExtensions : runtimeExtensions;
     return name.startsWith('runtime/')
+        && !name.startsWith('runtime/packages/')
         && name.split('/').every(part => part && !part.startsWith('.') && !/[\\:\0]/.test(part)
             && !['target', 'node_modules', 'Cargo.toml', 'Cargo.lock'].includes(part))
-        && ['.tl', '.tlm', '.toml', '.json', '.md', '.txt', '.bin'].includes(path.posix.extname(name));
+        && allowedExtensions.has(path.posix.extname(name));
 }
 
 /** 嵌套资源需要在解压前拒绝链接和特殊文件，防止后续条目通过链接写出暂存目录。 */
@@ -211,7 +214,7 @@ async function verifyToolchainDistribution(directory, target) {
     if (actual.size !== seen.size + 1 || [...seen.keys()].some(name => !actual.has(name))) {
         throw new Error('Missing distribution files.');
     }
-    if (requiredRuntime.some(name => !seen.has(name))) throw new Error('Missing runtime resources.');
+    if (!seen.has(installationConfig)) throw new Error('Missing runtime configuration.');
     await mapLimit(manifest.files, hashingConcurrency, async file => {
         const resource = path.join(root, file.path);
         const content = await hashFile(resource);

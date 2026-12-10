@@ -598,7 +598,7 @@ export function run(): Promise<void> {
                 });
             });
             try {
-                await writeFile(source, 'use std::system;\n\ntask main() -> i32 {\n    let args = system::args();\n    if args[0] != "argument with spaces" { exit(17); }\n    if args[1] != "中文 argument" { exit(19); }\n    if input() != "stdin value" { exit(18); }\n    return 0;\n}\n');
+                await writeFile(source, 'host "system/environment" as system { fn args() -> [string]; }\ntask main() -> i32 {\n    let args = system::args();\n    if args[0] != "argument with spaces" { exit(17); }\n    if args[1] != "中文 argument" { exit(19); }\n    if input() != "stdin value" { exit(18); }\n    return 0;\n}\n');
                 await writeFile(permissions, '[permissions]\nrules = []\n');
                 await config.update('toolchain.path', process.env.TEAL_TOOLCHAIN_PATH!, vscode.ConfigurationTarget.Global);
                 await config.update('run.options', ['--permission-file', permissions], vscode.ConfigurationTarget.Global);

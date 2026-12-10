@@ -11,18 +11,20 @@ async function distribution(root: string): Promise<string> {
     const directory = path.join(root, 'dist', 'toolchain');
     await mkdir(directory, { recursive: true });
     const formats = path.join(directory, 'toolchain.json');
-    const runtime = path.join(directory, 'runtime', 'packages', 'std');
     for (const tool of toolNames) {
         const executable = path.join(directory, tool);
         await writeFile(executable, 'fixture executable');
         await chmod(executable, 0o755);
     }
     await writeFile(formats, 'fixture formats');
-    await mkdir(path.join(runtime, 'src'), { recursive: true });
-    await writeFile(path.join(directory, 'runtime', 'packages', 'catalog.toml'), 'packages = ["std"]\n');
-    await writeFile(path.join(runtime, 'package.toml'), 'name = "std"\nedition = "2026"\n');
-    await writeFile(path.join(runtime, 'src', 'ui.tl'), 'pub fn label() -> string { return "label"; }\n');
-    const names = [...toolNames, 'toolchain.json', 'runtime/packages/catalog.toml', 'runtime/packages/std/package.toml', 'runtime/packages/std/src/ui.tl'];
+    const config = 'runtime/config/config.toml';
+    const manual = 'runtime/docs/index.html';
+    for (const [name, text] of [[config, 'version = 17\n'], [manual, '<h1>Teal manual</h1>\n']]) {
+        const file = path.join(directory, name);
+        await mkdir(path.dirname(file), { recursive: true });
+        await writeFile(file, text);
+    }
+    const names = [...toolNames, 'toolchain.json', config, manual];
     const files = await Promise.all(names.map(async name => {
         const content = await readFile(path.join(directory, name));
         return { path: name, size: content.length, sha256: createHash('sha256').update(content).digest('hex') };

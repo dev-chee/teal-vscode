@@ -61,9 +61,9 @@ test('declaration names, receiver, wildcard and namespace paths have dedicated s
     expectScope('return self.value;', 'self', 'variable.language.teal');
     expectScope('match result { _ => 0 }', '_', 'constant.language.teal');
     expectScope('_ = operation();', '_', 'constant.language.teal');
-    expectScope('std::math::abs(-1)', 'std', 'entity.name.namespace.teal');
-    expectScope('std::math::abs(-1)', 'math', 'entity.name.namespace.teal');
-    expectScope('std::math::abs(-1)', 'abs', 'entity.name.function.teal');
+    expectScope('core::math::lerp(0.0, 1.0, 0.5)', 'core', 'entity.name.namespace.teal');
+    expectScope('core::math::lerp(0.0, 1.0, 0.5)', 'math', 'entity.name.namespace.teal');
+    expectScope('core::math::lerp(0.0, 1.0, 0.5)', 'lerp', 'entity.name.function.teal');
     expectScope('pub mod geometry;', 'geometry', 'entity.name.namespace.teal');
     for (const word of ['selfish', '_value', 'className', 'identity']) {
         assert.deepEqual(scopesAt(grammar, `let ${word} = 1;`, word), ['source.teal']);
@@ -72,12 +72,12 @@ test('declaration names, receiver, wildcard and namespace paths have dedicated s
 
 test('use imports highlight every module segment and namespace alias', () => {
     for (const source of [
-        'use std::json;',
-        'use std :: json as data;',
-        'use std // module comment\n :: json as data;',
+        'use data::json;',
+        'use data :: json as query;',
+        'use data // module comment\n :: json as query;',
         'use package::nested::json as data;',
         'use super::json;',
-        'use std::agent as data;',
+        'use net::http as network;',
     ]) {
         expectScope(source, 'use', 'storage.type.teal');
         for (const word of source.replace(/\/\/[^\n]*/g, '').match(/[A-Za-z_][A-Za-z0-9_]*/g)!) {
@@ -85,12 +85,12 @@ test('use imports highlight every module segment and namespace alias', () => {
             expectScope(source, word, 'entity.name.namespace.teal');
         }
     }
-    expectScope('use std::json; fn main() { let value = 1; }', 'main', 'entity.name.function.teal');
-    expectScope('use std::json\nfn main() {}', 'main', 'entity.name.function.teal');
-    expectScope('use std::json as data;', 'as', 'storage.type.teal');
-    assert.deepEqual(scopesAt(grammar, 'use std::json; let ordinary = 1;', 'ordinary'), ['source.teal']);
+    expectScope('use data::json; fn main() { let value = 1; }', 'main', 'entity.name.function.teal');
+    expectScope('use data::json\nfn main() {}', 'main', 'entity.name.function.teal');
+    expectScope('use data::json as query;', 'as', 'storage.type.teal');
+    assert.deepEqual(scopesAt(grammar, 'use data::json; let ordinary = 1;', 'ordinary'), ['source.teal']);
     assert.deepEqual(scopesAt(grammar, 'let use_json = 1;', 'use_json'), ['source.teal']);
-    for (const source of ['// use std::json;', '"use std::json;"']) {
+    for (const source of ['// use data::json;', '"use data::json;"']) {
         assert.ok(!scopesAt(grammar, source, 'json').includes('entity.name.namespace.teal'));
     }
 });

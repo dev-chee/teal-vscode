@@ -65,36 +65,40 @@ test('an installed macOS desktop entry requires the matching runtime and executa
     await assert.rejects(verifyToolchainDistribution(root, 'darwin-x64'), /application runtime differs/);
 });
 
-test('the embedded standard catalog needs only an installation manifest', async t => {
-    const root = await mkdtemp(path.join(tmpdir(), 'teal-native-catalog-'));
+test('distributions require installed configuration and use embedded packages', async t => {
+    const root = await mkdtemp(path.join(tmpdir(), 'teal-embedded-packages-'));
     t.after(() => rm(root, { recursive: true, force: true }));
-    const content = 'fixture executable';
-    await writeFile(path.join(root, 'teal.exe'), content);
-    await writeFile(path.join(root, 'toolchain.json'), '{}');
-    const files = ['teal.exe', 'toolchain.json'].map((file, index) => {
-        const data = index ? '{}' : content;
-        return { path: file, size: Buffer.byteLength(data), sha256: createHash('sha256').update(data).digest('hex') };
-    });
+    const files = [];
+    const add = async (name, content) => {
+        const file = path.join(root, name);
+        await mkdir(path.dirname(file), { recursive: true });
+        await writeFile(file, content);
+        files.push({ path: name, size: Buffer.byteLength(content),
+            sha256: createHash('sha256').update(content).digest('hex') });
+    };
+    await add('teal.exe', 'cli');
+    await add('toolchain.json', '{"nativeProgram":101}');
     await writeRuntimeFixture(root, files);
-    const standard = 'runtime/packages/std/package.toml';
-    const source = 'runtime/packages/std/src/ui.tl';
-    await rm(path.join(root, source));
-    await rmdir(path.dirname(path.join(root, source)));
-    const entries = files.filter(file => file.path !== source);
-    const save = recorded => writeFile(path.join(root, 'manifest.json'), JSON.stringify({ formatVersion: 1, files: recorded }));
-    await save(entries);
+    const save = entries => writeFile(path.join(root, 'manifest.json'), JSON.stringify({ formatVersion: 3, files: entries }));
+    await save(files);
     assert.equal(await verifyToolchainDistribution(root, 'win32-x64'), await realpath(root));
 
-    await writeFile(path.join(root, standard), 'changed catalog');
-    await assert.rejects(verifyToolchainDistribution(root, 'win32-x64'), /Distribution digest mismatch/);
-    await rm(path.join(root, 'runtime/packages/std'), { recursive: true });
-    await save(entries.filter(file => file.path !== standard));
-    await assert.rejects(verifyToolchainDistribution(root, 'win32-x64'), /Missing runtime resources/);
+    const config = 'runtime/config/config.toml';
+    await rm(path.join(root, config));
+    await rmdir(path.dirname(path.join(root, config)));
+    await save(files.filter(file => file.path !== config));
+    await assert.rejects(verifyToolchainDistribution(root, 'win32-x64'), /Missing runtime configuration/);
+
+    await add('runtime/packages/extra/package.toml', 'name = "extra"\n');
+    await save(files);
+    await assert.rejects(verifyToolchainDistribution(root, 'win32-x64'), /Invalid distribution path/);
 });
 
-test('archive listing rejects retired interface files before extraction', () => {
-    const listing = ['bundle/teal.exe', 'bundle/runtime/packages/std/src/builtin.tli'].join('\n');
-    assert.throws(() => validateToolchainArchiveListing(listing, 'win32-x64'), /Unexpected distribution/);
+test('archive listing accepts cold artifacts and rejects retired interface files', () => {
+    const files = ['bundle/teal.exe', 'bundle/runtime/assets/program.tlm'];
+    assert.doesNotThrow(() => validateToolchainArchiveListing(files.join('\n'), 'win32-x64'));
+    assert.throws(() => validateToolchainArchiveListing(
+        [...files, 'bundle/runtime/assets/interface.tli'].join('\n'), 'win32-x64'), /Unexpected distribution/);
 });
 
 test('the manifest binds all four executables and rejects obsolete layouts', async t => {
@@ -128,14 +132,14 @@ test('the manifest binds all four executables and rejects obsolete layouts', asy
 test('archive listings accept Rust tar directory entries without trailing slashes', () => {
     const root = 'teal-0.1.2-x86_64-unknown-linux-musl';
     const entries = [root, `${root}/teal`, `${root}/manifest.json`, `${root}/runtime`,
-        `${root}/runtime/packages`, `${root}/runtime/packages/std`,
-        `${root}/runtime/packages/std/src`, `${root}/runtime/packages/std/src/ui.tl`];
+        `${root}/runtime/docs`,
+        `${root}/runtime/docs/index.html`];
     assert.doesNotThrow(() => validateLinuxListing(entries.join('\n')));
     assert.doesNotThrow(() => validateLinuxListing(entries.reverse().join('\n')));
 });
 
 test('inferred archive directories preserve path, root, duplicate and layout restrictions', () => {
-    const valid = 'bundle\nbundle/teal\nbundle/runtime\nbundle/runtime/packages/std/src/ui.tl\n';
+    const valid = 'bundle\nbundle/teal\nbundle/runtime\nbundle/runtime/docs/index.html\n';
     for (const extra of ['bundle/', 'bundle/runtime/', 'bundle/teal', 'bundle/teal/child.tl',
         'other/runtime/source.tl', 'bundle/compiler\nbundle/compiler/source.tl',
         'bundle/runtime/../source.tl', 'bundle/runtime/.cache/source.tl',
@@ -146,11 +150,13 @@ test('inferred archive directories preserve path, root, duplicate and layout res
     assert.throws(() => validateLinuxListing('bundle'), /Unexpected distribution archive entry/);
 });
 
-test('archive listings allow runtime Teal sources and reject implementation files and links', () => {
-    const valid = 'bundle/\nbundle/teal\nbundle/runtime/\nbundle/runtime/packages/\nbundle/runtime/packages/std/src/ui.tl\n';
+test('archive listings allow manual resources and reject package data and links', () => {
+    const valid = 'bundle/\nbundle/teal\nbundle/runtime/\nbundle/runtime/docs/\nbundle/runtime/docs/index.html\n';
     assert.doesNotThrow(() => validateLinuxListing(valid));
+    assert.doesNotThrow(() => validateLinuxListing(`${valid}bundle/runtime/docs/guide.md\n`));
     for (const file of ['compiler.rs', 'runtime/compiler.rs', 'runtime/build.py', 'runtime/Cargo.toml',
-        'runtime/.git/config.toml', 'runtime/../source.tl', 'runtime/target/source.tl']) {
+        'runtime/.git/config.toml', 'runtime/../source.tl', 'runtime/target/source.tl', 'runtime/config/index.html',
+        'runtime/docs/implementation.tl', 'runtime/packages/extra/package.toml']) {
         assert.throws(() => validateLinuxListing(`${valid}bundle/${file}\n`));
     }
     assert.doesNotThrow(() => validateToolchainArchiveTypes('drwxr-xr-x root\n-rw-r--r-- root/runtime/source.tl\n'));
@@ -172,7 +178,7 @@ test('bundled VSIX verification rejects latest and malformed toolchain release s
 });
 
 // POSIX 夹具保留真实 tar 权限位；Windows 对应安装路径由原生 CI 验证。
-test('installer gate verifies archive digest, the teal executable and runtime sources', { skip: process.platform === 'win32' }, async () => {
+test('installer verifies archive digest, executables and runtime resources', { skip: process.platform === 'win32' }, async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'teal-release-verification-'));
     try {
         const bundle = path.join(root, 'bundle');
@@ -201,7 +207,7 @@ test('installer gate verifies archive digest, the teal executable and runtime so
         const invoke = async (corruptArchive, corruptRuntime) => {
             const manifest = structuredClone(runtimeManifest);
             if (corruptRuntime) manifest.files[corruptRuntime === 'source'
-                ? manifest.files.findIndex(file => file.path === 'runtime/packages/std/src/ui.tl') : 0].sha256 = '0'.repeat(64);
+                ? manifest.files.findIndex(file => file.path === 'runtime/docs/index.html') : 0].sha256 = '0'.repeat(64);
             await writeFile(path.join(bundle, 'manifest.json'), JSON.stringify(manifest));
             const packed = spawnSync('tar', ['-czf', archive, '-C', root, 'bundle'], { encoding: 'utf8' });
             assert.equal(packed.status, 0, packed.stderr);
@@ -228,7 +234,7 @@ test('installer gate verifies archive digest, the teal executable and runtime so
         assert.match(badRuntime.stderr, /Distribution digest mismatch/);
         const badSource = await invoke(false, 'source');
         assert.notEqual(badSource.status, 0);
-        assert.match(badSource.stderr, /Distribution digest mismatch: runtime\/packages\/std\/src\/ui.tl/);
+        assert.match(badSource.stderr, /Distribution digest mismatch: runtime\/docs\/index.html/);
     } finally {
         await rm(root, { recursive: true, force: true });
     }
