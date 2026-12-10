@@ -601,7 +601,7 @@ export function run(): Promise<void> {
                 await writeFile(source, 'use std::system;\n\ntask main() -> i32 {\n    let args = system::args();\n    if args[0] != "argument with spaces" { exit(17); }\n    if args[1] != "中文 argument" { exit(19); }\n    if input() != "stdin value" { exit(18); }\n    return 0;\n}\n');
                 await writeFile(permissions, '[permissions]\nrules = []\n');
                 await config.update('toolchain.path', process.env.TEAL_TOOLCHAIN_PATH!, vscode.ConfigurationTarget.Global);
-                await config.update('run.options', ['--tier', 'hosted', '--permission-file', permissions], vscode.ConfigurationTarget.Global);
+                await config.update('run.options', ['--permission-file', permissions], vscode.ConfigurationTarget.Global);
                 await config.update('run.args', ['argument with spaces', '中文 argument'], vscode.ConfigurationTarget.Global);
                 taskExecution = await vscode.commands.executeCommand<vscode.TaskExecution>('teal.runFile', vscode.Uri.file(source));
                 assert.ok(taskExecution, 'teal.runFile must return the started ProcessExecution task');

@@ -206,7 +206,7 @@
           },
           "default": [],
           "scope": "resource",
-          "description": "传给 teal run 的 CLI 选项，例如 --tier hosted、--permission-file permissions.toml；不包含程序文件或分隔符 --。不会自动授予宿主权限。"
+          "description": "传给 teal run 的 CLI 选项，例如 --permission-file permissions.toml；不包含程序文件或分隔符 --。不会自动授予宿主权限。"
         },
         "teal.run.args": {
           "type": "array",

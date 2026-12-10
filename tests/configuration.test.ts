@@ -4,8 +4,8 @@ import { runArguments, stringArray } from '../src/configuration';
 import { isLocalTealDocument } from '../src/documents';
 
 test('run arguments preserve spaces, unicode, flags and the program argument boundary', () => {
-    assert.deepEqual(runArguments('/tmp/中文 program.tl', ['--tier', 'hosted'], ['a b', '--', '中文']),
-        ['run', '--tier', 'hosted', '/tmp/中文 program.tl', '--', 'a b', '--', '中文']);
+    assert.deepEqual(runArguments('/tmp/中文 program.tl', ['--permission-file', 'permission file.toml'], ['a b', '--', '中文']),
+        ['run', '--permission-file', 'permission file.toml', '/tmp/中文 program.tl', '--', 'a b', '--', '中文']);
     assert.throws(() => runArguments('main.tl', ['--'], []), /must not contain/);
     assert.throws(() => runArguments('main.tl', [], [1]), /array of strings/);
     assert.throws(() => stringArray(null, 'config'), /array of strings/);

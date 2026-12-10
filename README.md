@@ -103,12 +103,12 @@ Windows 本地启动语言服务器前会将 `teal-lsp.exe` 复制到临时目�
 
 ```json
 {
-    "teal.run.options": ["--tier", "hosted", "--permission-file", "permissions.toml"],
+    "teal.run.options": ["--permission-file", "permissions.toml"],
     "teal.run.args": ["first argument", "中文参数"]
 }
 ```
 
-`options` 是 CLI 选项，不包含程序文件或 `--`；`args` 是程序参数。插件以独立参数传递，路径或参数中的空格不需要额外添加引号。这些设置不进行 `${...}` 变量替换。`--tier` 可选 `embedded`、`hosted`、`agentic`，只控制可用功能。权限由工具链的工作区配置或 `--permission-file` 指定的 TOML 规则决定，插件不会自动增加权限。相对权限文件路径以运行工作目录为基准。
+`options` 是 CLI 选项，不包含程序文件或 `--`；`args` 是程序参数。插件以独立参数传递，路径或参数中的空格不需要额外添加引号。这些设置不进行 `${...}` 变量替换。权限由工具链的工作区配置或 `--permission-file` 指定的 TOML 规则决定，插件不会自动增加权限。相对权限文件路径以运行工作目录为基准。
 
 ## 调试
 
