@@ -136,12 +136,13 @@ test('current distributions ship feature manifests and generate declaration prev
         'teal-fmt.exe': 'formatter',
         'teal-lsp.exe': 'language server',
         'teal-dap.exe': 'debug adapter',
-        'toolchain.json': '{"nativeProgram":86}',
+        'toolchain.json': '{"nativeProgram":87}',
         'runtime/config/config.toml': 'version = 17\n',
         'runtime/docs/index.html': '<h1>Teal manual</h1>',
-        'runtime/packages/catalog.toml': 'packages = ["data", "net", "std"]\n',
+        'runtime/packages/catalog.toml': 'packages = ["data", "device", "net", "std"]\n',
         'runtime/packages/std/package.toml': 'name = "std"\nedition = "2026"\n',
         'runtime/packages/data/package.toml': 'name = "data"\nedition = "2026"\n',
+        'runtime/packages/device/package.toml': 'name = "device"\nedition = "2026"\n',
         'runtime/packages/net/package.toml': 'name = "net"\nedition = "2026"\n',
     };
     const files = [];
@@ -155,7 +156,7 @@ test('current distributions ship feature manifests and generate declaration prev
     await save(files);
     assert.equal(await verifyToolchainDistribution(root, 'win32-x64'), await realpath(root));
 
-    for (const name of ['runtime/packages/data/package.toml', 'runtime/packages/net/package.toml',
+    for (const name of ['runtime/packages/data/package.toml', 'runtime/packages/device/package.toml', 'runtime/packages/net/package.toml',
         'runtime/config/config.toml']) {
         const file = path.join(root, name);
         await rm(file);
