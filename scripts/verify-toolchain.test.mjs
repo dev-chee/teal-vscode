@@ -128,7 +128,7 @@ test('Teal 0.4 native standard library ships the generated interfaces without im
     }
 });
 
-test('ABI 85 distributions ship feature manifests and generate declaration previews on demand', async t => {
+test('current distributions ship feature manifests and generate declaration previews on demand', async t => {
     const root = await mkdtemp(path.join(tmpdir(), 'teal-feature-packages-'));
     t.after(() => rm(root, { recursive: true, force: true }));
     const resources = {
@@ -136,10 +136,12 @@ test('ABI 85 distributions ship feature manifests and generate declaration previ
         'teal-fmt.exe': 'formatter',
         'teal-lsp.exe': 'language server',
         'teal-dap.exe': 'debug adapter',
-        'toolchain.json': '{"nativeProgram":85}',
-        'runtime/packages/catalog.toml': 'packages = ["data", "std"]\n',
+        'toolchain.json': '{"nativeProgram":86}',
+        'runtime/config/config.toml': 'version = 17\n',
+        'runtime/packages/catalog.toml': 'packages = ["data", "net", "std"]\n',
         'runtime/packages/std/package.toml': 'name = "std"\nedition = "2026"\n',
         'runtime/packages/data/package.toml': 'name = "data"\nedition = "2026"\n',
+        'runtime/packages/net/package.toml': 'name = "net"\nedition = "2026"\n',
     };
     const files = [];
     for (const [name, content] of Object.entries(resources)) {
@@ -152,11 +154,16 @@ test('ABI 85 distributions ship feature manifests and generate declaration previ
     await save(files);
     assert.equal(await verifyToolchainDistribution(root, 'win32-x64'), await realpath(root));
 
-    const data = 'runtime/packages/data/package.toml';
-    await rm(path.join(root, data));
-    await rmdir(path.join(root, path.dirname(data)));
-    await save(files.filter(file => file.path !== data));
-    await assert.rejects(verifyToolchainDistribution(root, 'win32-x64'), /Missing runtime resources/);
+    for (const name of ['runtime/packages/data/package.toml', 'runtime/packages/net/package.toml',
+        'runtime/config/config.toml']) {
+        const file = path.join(root, name);
+        await rm(file);
+        await rmdir(path.dirname(file));
+        await save(files.filter(file => file.path !== name));
+        await assert.rejects(verifyToolchainDistribution(root, 'win32-x64'), /Missing runtime resources/);
+        await mkdir(path.dirname(file));
+        await writeFile(file, resources[name]);
+    }
 });
 
 test('the manifest binds all four executables and rejects obsolete layouts', async t => {

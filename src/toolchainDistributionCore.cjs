@@ -9,8 +9,11 @@ const distribution = require('./toolchain-targets.json');
 const tools = ['teal', 'teal-fmt', 'teal-lsp', 'teal-dap'];
 const standardManifest = 'runtime/packages/std/package.toml';
 const dataManifest = 'runtime/packages/data/package.toml';
+const networkManifest = 'runtime/packages/net/package.toml';
+const installationConfig = 'runtime/config/config.toml';
 // 此制品版本首次要求独立 data 功能包，声明预览由语言服务器生成。
 const dataPackageProgramVersion = 85;
+const netPackageProgramVersion = 86;
 const requiredRuntime = ['runtime/packages/catalog.toml', standardManifest];
 const generatedStandardInterfaces = ['runtime/packages/std/src/builtin.tli', 'runtime/packages/std/src/host.tli',
     'runtime/packages/std/src/agentic.tli'];
@@ -221,6 +224,10 @@ async function verifyToolchainDistribution(directory, target) {
         ? JSON.parse(await readFile(path.join(root, 'toolchain.json'), 'utf8')) : undefined;
     const hasDataPackage = Number.isSafeInteger(formats?.nativeProgram) && formats.nativeProgram >= dataPackageProgramVersion;
     if (hasDataPackage && !seen.has(dataManifest)) throw new Error('Missing runtime resources or Teal sources.');
+    if (hasDataPackage && formats.nativeProgram >= netPackageProgramVersion
+        && (!seen.has(networkManifest) || !seen.has(installationConfig))) {
+        throw new Error('Missing runtime resources or Teal sources.');
+    }
     const generatedInterfaces = generatedStandardInterfaces.every(name => seen.has(name));
     const sourceLibrary = (seen.has('runtime/packages/std/builtins.tli')
         || generatedInterfaces && seen.has('runtime/packages/std/src/lib.tl'))
