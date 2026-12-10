@@ -7,11 +7,12 @@ import { createGrammarRegistry, scopesAt } from './helpers/grammar';
 
 const root = path.resolve(__dirname, '../..');
 
-test('tli files have their own language and are excluded from source execution and LSP analysis', async () => {
+test('declaration previews have syntax highlighting and stay outside source execution', async () => {
     const manifest = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
-    const language = manifest.contributes.languages.find((entry: { extensions?: string[] }) => entry.extensions?.includes('.tli'));
-    assert.ok(language, '.tli must be registered for builtin.tli and builtins.tli');
+    const language = manifest.contributes.languages.find((entry: { filenamePatterns?: string[] }) => entry.filenamePatterns?.includes('*.declarations.tl'));
+    assert.ok(language, 'expected the declaration preview file pattern');
     assert.equal(language.id, 'teal-interface');
+    assert.ok(!manifest.contributes.languages.some((entry: { extensions?: string[] }) => entry.extensions?.includes('.tli')));
     assert.ok(manifest.contributes.grammars.some((entry: { language: string; scopeName: string }) => entry.language === language.id && entry.scopeName === 'source.teal.interface'));
     assert.equal(isLocalTealDocument({ languageId: language.id, uri: { scheme: 'file' }, isClosed: false }), false);
 });

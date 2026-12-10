@@ -4,8 +4,7 @@ const path = require('node:path');
 
 const runtimeResources = {
     'runtime/packages/catalog.toml': 'packages = ["std"]\n',
-    'runtime/packages/std/package.toml': 'modules = ["ui.tl"]\n',
-    'runtime/packages/std/builtins.tli': 'builtin global {}\n',
+    'runtime/packages/std/package.toml': 'name = "std"\nedition = "2026"\n',
     'runtime/packages/std/src/ui.tl': 'pub fn label() -> string { return "label"; }\n',
 };
 

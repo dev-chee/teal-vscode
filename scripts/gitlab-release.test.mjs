@@ -126,8 +126,27 @@ test('retrying the same successful commit reuses its annotated version and sourc
         await writeFile(path.join(root, 'input'), 'first'); git('add', 'input'); git('commit', '-qm', 'initial'); git('tag', 'v1.2.3');
         await writeFile(path.join(root, 'input'), 'second'); git('commit', '-qam', 'next');
         const sha = git('rev-parse', 'HEAD');
-        const input = { api: sourceApi(), apiUrl, sourceProject: 'group/teal', sourceRef: 'release',
+        const api = sourceApi();
+        const selected = sourceBuild();
+        const sourceTag = `toolchain-v${selected.version}`;
+        const request = api.request;
+        const list = api.list;
+        let sourceTree = [{ type: 'blob', path: 'runtime/packages/std/src/host.tli' }];
+        api.list = route => route.includes('/repository/tree?') ? sourceTree : list(route);
+        api.request = route => {
+            if (route.endsWith(`/repository/tags/${sourceTag}`)) return { name: sourceTag, commit: { id: selected.sha },
+                message: JSON.stringify({ formatVersion: 1, projectId: 12, pipelineId: selected.pipelineId,
+                    sha: selected.sha, refName: selected.ref, version: selected.version, jobs: selected.jobs }) };
+            if (route.endsWith(`/pipelines/${selected.pipelineId}`)) return { id: selected.pipelineId, project_id: 12,
+                ref: selected.ref, sha: selected.sha, status: 'success' };
+            return request(route);
+        };
+        const input = { api, apiUrl, sourceProject: 'group/teal', sourceRef: 'release',
             projectId: 42, pipelineId: 234, ref: 'release', sha, initialVersion: '0.1.8', cwd: root };
+        await assert.rejects(prepareRelease(input), /Set TEAL_SOURCE_TAG/);
+        input.sourceTag = sourceTag;
+        await assert.rejects(prepareRelease(input), /retired \.tli/);
+        sourceTree = [{ type: 'blob', path: 'runtime/packages/std/package.toml' }];
         const first = await prepareRelease(input);
         assert.equal(first.extension.tag, 'v1.2.4');
         assert.equal(git('tag', '--points-at', 'HEAD'), '', 'preparation must not tag an unbuilt commit');

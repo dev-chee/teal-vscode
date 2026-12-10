@@ -85,8 +85,8 @@ export function run(): Promise<void> {
         test('recognizes generated builtin interface files without treating them as executable source', async () => {
             const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-vscode-interface-')));
             try {
-                const source = path.join(root, 'builtin.tli');
-                await writeFile(source, 'builtin global {\n    fn print(values: printable...);\n}\n');
+                const source = path.join(root, 'builtin.declarations.tl');
+                await writeFile(source, 'pub fn print(values: impl Display...) -> ();\n');
                 const document = await vscode.workspace.openTextDocument(vscode.Uri.file(source));
                 assert.equal(document.languageId, 'teal-interface');
                 const extension = vscode.extensions.getExtension('dev-chee.teal-vscode')!;

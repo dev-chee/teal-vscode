@@ -10,7 +10,7 @@
 手动安装时，从 [GitLab Release](https://gitlab-ee.funplus.io/public-platform/teal-ai/teal-vscode/-/releases/permalink/latest)
 下载适合当前扩展宿主的 VSIX，在 VS Code 中执行“扩展：从 VSIX 安装”，然后打开 `.tl` 文件。
 
-`pnpm run package:all` 生成全部 9 个平台的 VSIX；`pnpm run package --target darwin-arm64` 生成单个平台包。`pnpm run package` 仍生成通用包，`pnpm run package:windows` 生成 Windows x64 包。普通开发打包不嵌入工具链。本次发布的九个 VSIX 内置同一批 Teal 0.4.1 工具链。
+`pnpm run package:all` 生成全部 9 个平台的 VSIX；`pnpm run package --target darwin-arm64` 生成单个平台包。`pnpm run package` 仍生成通用包，`pnpm run package:windows` 生成 Windows x64 包。普通开发打包不嵌入工具链。同一版本的九个 VSIX 内置发布计划固定的 Teal 工具链。
 
 受信任工作区会在没有本地完整工具链时自动安装托管工具链；也可以先在 Teal 源码仓库构建：
 
@@ -41,7 +41,7 @@ cargo build --release --locked --package teal --bin teal
 
 平台按扩展宿主的操作系统、架构和 libc/ARM ABI 选择；无法确认 ABI 时仍可配置本地工具链，但不会猜测托管归档。下载源尚未发布对应平台时，安装会明确失败，不下载其他架构代替。
 
-托管工具链安装到扩展宿主的全局存储目录。`teal.toolchain.path` 始终优先；空配置时依次使用 PATH、已安装的托管工具链、以及 target VSIX 内已校验的工具链。最后一项仅是离线兜底，不阻止正常的自动更新；固定 `teal.toolchain.release` 时，包内 Release 必须与该标签一致，否则不使用包内工具链。`teal.toolchain.release` 默认为 `latest`，与 CI 共用分页规则，选择版本号最高且包含全部 9 平台归档的正式 `toolchain-vX.Y.Z` Release；固定标签也必须包含全部目标。重新执行安装会先解析 Release，再按解析版本复用缓存，避免 `latest` 永久停留旧版本。下载源必须提供对应平台归档及 SHA-256 digest。安装、缓存加载与包内工具链共用分发校验：`teal` 必须是非空普通文件，Unix 下须可执行；根目录 `manifest.json` 覆盖该可执行文件、格式元数据和全部 `runtime/` 文件的相对路径、大小、SHA-256。标准包 `.tl`/`.tli`、配置、模板和资源随包分发；Rust 等宿主实现源码、构建输入、符号链接及清单外文件会被拒绝。坏包不会切换当前安装，损坏的托管缓存或包内目录会被拒绝，可重新执行安装修复。
+托管工具链安装到扩展宿主的全局存储目录。`teal.toolchain.path` 始终优先；空配置时依次使用 PATH、已安装的托管工具链、以及 target VSIX 内已校验的工具链。最后一项仅是离线兜底，不阻止正常的自动更新；固定 `teal.toolchain.release` 时，包内 Release 必须与该标签一致，否则不使用包内工具链。`teal.toolchain.release` 默认为 `latest`，与 CI 共用分页规则，选择版本号最高且包含全部 9 平台归档的正式 `toolchain-vX.Y.Z` Release；固定标签也必须包含全部目标。重新执行安装会先解析 Release，再按解析版本复用缓存，避免 `latest` 永久停留旧版本。下载源必须提供对应平台归档及 SHA-256 digest。安装、缓存加载与包内工具链共用分发校验：`teal` 必须是非空普通文件，Unix 下须可执行；根目录 `manifest.json` 覆盖该可执行文件、格式元数据和全部 `runtime/` 文件的相对路径、大小、SHA-256。包清单、实现源码、配置、模板和资源随包分发；Rust 等宿主实现源码、构建输入、符号链接及清单外文件会被拒绝。坏包不会切换当前安装，损坏的托管缓存或包内目录会被拒绝，可重新执行安装修复。
 
 `teal.toolchain.autoUpdate` 默认为 `true`。插件激活时和每 6 小时检查托管版本，同宿主多窗口共享检查时间和安装锁；固定标签保持锁定。执行 **Teal: 检查并更新 Teal 工具链** 可立即检查，绕过节流和自动更新开关。显式路径和完整 PATH 始终优先；后台失败只写日志并保留旧版本。成功切换后刷新 LSP，已运行的程序和调试进程继续使用保留的旧目录。首次安装期间的工具调用等待准备完成。
 
@@ -72,7 +72,7 @@ cargo build --release --locked --package teal --bin teal
 
 ## 编辑
 
-`.tl` 使用 Teal 语言服务；`.tli`（包括 `builtin.tli`、`builtins.tli`）使用独立的 Teal Interface 声明高亮，支持 `builtin`、泛型、函数和 task 签名。接口文件不作为可执行源码提交给 LSP，也不显示运行/调试按钮。
+`.tl` 使用 Teal 语言服务。跳转到内建或宿主声明时，语言服务按需打开只读的 `*.declarations.tl` 预览。扩展为预览提供声明高亮，并隐藏运行与调试按钮。
 
 无需工具链即可获得静态语法高亮，涵盖配置属性、自定义及限定名属性、`symbol.@Attribute` 投影、函数、类型、模块和常量声明、`self`、通配符 `_`，以及字符串插值中的变量和字段路径。实际颜色由主题决定；启用语义高亮后，语言服务器返回的分类可能覆盖静态颜色。
 

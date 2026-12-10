@@ -20,10 +20,9 @@ async function distribution(root: string): Promise<string> {
     await writeFile(formats, 'fixture formats');
     await mkdir(path.join(runtime, 'src'), { recursive: true });
     await writeFile(path.join(directory, 'runtime', 'packages', 'catalog.toml'), 'packages = ["std"]\n');
-    await writeFile(path.join(runtime, 'package.toml'), 'modules = ["ui.tl"]\n');
-    await writeFile(path.join(runtime, 'builtins.tli'), 'builtin global {}\n');
+    await writeFile(path.join(runtime, 'package.toml'), 'name = "std"\nedition = "2026"\n');
     await writeFile(path.join(runtime, 'src', 'ui.tl'), 'pub fn label() -> string { return "label"; }\n');
-    const names = [...toolNames, 'toolchain.json', 'runtime/packages/catalog.toml', 'runtime/packages/std/package.toml', 'runtime/packages/std/builtins.tli', 'runtime/packages/std/src/ui.tl'];
+    const names = [...toolNames, 'toolchain.json', 'runtime/packages/catalog.toml', 'runtime/packages/std/package.toml', 'runtime/packages/std/src/ui.tl'];
     const files = await Promise.all(names.map(async name => {
         const content = await readFile(path.join(directory, name));
         return { path: name, size: content.length, sha256: createHash('sha256').update(content).digest('hex') };
