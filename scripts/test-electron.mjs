@@ -1,4 +1,4 @@
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { runTests } from '@vscode/test-electron';
@@ -13,6 +13,13 @@ if (!['win32', 'linux', 'darwin'].includes(process.platform) || !['x64', 'arm64'
 }
 if (!process.env.TEAL_TOOLCHAIN_PATH) throw new Error('TEAL_TOOLCHAIN_PATH must point at rebuilt Teal executables.');
 runNode('scripts/build.mjs');
+// 语言仓库的标准源码包需显式选择；让终端与测试宿主继承同一隔离测试设置。
+const root = process.env.TEAL_TOOLCHAIN_PATH;
+const currentCli = process.platform === 'win32' ? 'tealc.exe' : 'tealc';
+if (!process.env.TEAL_PACKAGE_PATHS && existsSync(path.join(root, currentCli))) {
+  const installed = path.join(root, 'runtime/packages');
+  process.env.TEAL_PACKAGE_PATHS = existsSync(installed) ? installed : path.resolve(root, '../../packages');
+}
 
 const temporaryDirectory = realpathSync(os.tmpdir());
 const profile = path.join(temporaryDirectory, `teal-vscode-user-${process.pid}`);

@@ -3,7 +3,18 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
-import { prepareDebugConfiguration, resolvePermissionFile, validateLaunchOptions } from '../src/debugOptions';
+import { prepareDebugConfiguration, resolvePermissionFile, validateLaunchOptions, validateToolchainLaunchOptions } from '../src/debugOptions';
+
+import { executableName } from '../src/platform';
+
+test('language DAP does not silently ignore legacy launch permissions', () => {
+    const current = executableName('tealc');
+    const legacy = executableName('teal');
+    assert.throws(() => validateToolchainLaunchOptions({ request: 'launch', permissionFile: 'permissions.toml' }, current),
+        /permissionFile is not supported/);
+    assert.doesNotThrow(() => validateToolchainLaunchOptions({ request: 'launch', permissionFile: 'permissions.toml' }, legacy));
+    assert.doesNotThrow(() => validateToolchainLaunchOptions({ request: 'launch' }, current));
+});
 
 test('launch.json completion advertises the current DAP contract', async () => {
     const manifest = JSON.parse(await readFile(path.join(__dirname, '../../package.json'), 'utf8'));

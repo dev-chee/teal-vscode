@@ -23,3 +23,13 @@ test('only open Teal file documents participate in execution and LSP grouping', 
     assert.ok(!isLocalTealDocument({ ...doc, languageId: 'plaintext' }));
     assert.ok(!isLocalTealDocument({ ...doc, isClosed: true }));
 });
+
+test('new CLI fails closed on legacy permission options without changing program arguments', () => {
+    const current = process.platform === 'win32' ? 'tealc.exe' : 'tealc';
+    const legacy = process.platform === 'win32' ? 'teal.exe' : 'teal';
+    for (const flags of [['--permission-file', 'permissions.toml'], ['--permission-file=permissions.toml']]) {
+        assert.throws(() => runArguments('main.tl', flags, [], current), /does not support --permission-file/);
+        assert.deepEqual(runArguments('main.tl', flags, [], legacy), ['run', ...flags, 'main.tl', '--']);
+        assert.deepEqual(runArguments('main.tl', [], flags, current), ['run', 'main.tl', '--', ...flags]);
+    }
+});

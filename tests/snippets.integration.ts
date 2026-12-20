@@ -3,11 +3,13 @@ import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import test from 'node:test';
-import { executableName } from '../src/platform';
+import { resolveToolchain } from '../src/toolchain';
 
 test('module import and entry point snippets compile together', async () => {
     const toolchain = process.env.TEAL_TOOLCHAIN_PATH;
     assert.ok(toolchain, 'TEAL_TOOLCHAIN_PATH must point at rebuilt Teal executables');
+    const cli = (await resolveToolchain(toolchain)).tools.teal;
+    assert.ok(cli);
     const snippets: Record<string, { prefix: string; body: string[] }> = JSON.parse(await readFile(path.join(__dirname, '../../snippets/teal.json'), 'utf8'));
     const definitions = Object.values(snippets);
     const imports = definitions.filter(snippet => snippet.prefix === 'use');
@@ -24,7 +26,7 @@ test('module import and entry point snippets compile together', async () => {
         const entry = definitions.find(snippet => snippet.prefix === prefix);
         assert.ok(entry, `offer a ${prefix} snippet`);
         const source = `mod helpers { pub fn value() -> i32 { 42 } }\n${expanded}\n${entry.body.join('\n').replace('$0', 'print(native::add(util::value(), 1));')}\n`;
-        const result: SpawnSyncReturns<string> = spawnSync(path.join(toolchain, executableName('teal')), [check, '--code', source], { encoding: 'utf8', timeout: 20_000 });
+        const result: SpawnSyncReturns<string> = spawnSync(cli, [check, '--code', source], { encoding: 'utf8', timeout: 20_000 });
         assert.ifError(result.error);
         assert.equal(result.status, 0, result.stderr);
     }

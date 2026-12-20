@@ -1,10 +1,11 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { executable, requireExecution } from './environment';
-import { prepareDebugConfiguration } from './debugOptions';
+import { prepareDebugConfiguration, validateToolchainLaunchOptions } from './debugOptions';
 import { runArguments } from './configuration';
 import { isLocalTealDocument, saveDocument } from './documents';
 import { Reporter } from './reporting';
+import { inspectToolchain } from './toolchain';
 
 async function sourceFile(uri?: vscode.Uri): Promise<vscode.TextDocument> {
     requireExecution();
@@ -22,7 +23,7 @@ export async function runFile(uri?: vscode.Uri): Promise<vscode.TaskExecution> {
     const cwd = folder?.uri.fsPath ?? path.dirname(document.uri.fsPath);
     const command = await executable('teal', document.uri);
     const config = vscode.workspace.getConfiguration('teal', document.uri);
-    const args = runArguments(document.uri.fsPath, config.get('run.options', []), config.get('run.args', []));
+    const args = runArguments(document.uri.fsPath, config.get('run.options', []), config.get('run.args', []), command);
     const task = new vscode.Task(
         { type: 'teal', program: document.uri.fsPath }, folder ?? vscode.TaskScope.Global,
         `Run ${path.basename(document.uri.fsPath)}`, 'Teal',
@@ -77,6 +78,11 @@ export class DebugAdapter implements vscode.DebugAdapterDescriptorFactory {
             const resource = session.workspaceFolder?.uri
                 ?? (session.configuration.request === 'launch' ? vscode.Uri.file(session.configuration.program) : undefined);
             const command = await executable('teal-dap', resource);
+            if (session.configuration.request === 'launch' && 'permissionFile' in session.configuration) {
+                const cli = (await inspectToolchain(path.dirname(command)))?.tools.teal;
+                if (!cli) throw new Error('Cannot verify the selected Teal launch toolchain.');
+                validateToolchainLaunchOptions(session.configuration, cli);
+            }
             return new vscode.DebugAdapterExecutable(command, [], { cwd: session.configuration.cwd ?? session.workspaceFolder?.uri.fsPath ?? path.dirname(command) });
         });
     }

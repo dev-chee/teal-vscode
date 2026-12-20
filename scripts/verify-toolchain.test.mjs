@@ -336,3 +336,53 @@ for (const name of ['teal-0.1.0', 'teal-0.2.0']) {
         assert.equal((await readFile(fixture.exported, 'utf8')).trim().split(/\r?\n/).at(-1), `TEAL_TOOLCHAIN_PATH=${selected}`);
     });
 }
+
+test('the renamed language distribution covers physical tools and standard sources without a desktop app', async t => {
+    for (const target of ['win32-x64', 'darwin-arm64']) {
+        const suite = await mkdtemp(path.join(tmpdir(), 'tealc-distribution-'));
+        t.after(() => rm(suite, { recursive: true, force: true }));
+        const suffix = target.startsWith('win32-') ? '.exe' : '';
+        const manifest = path.join(suite, 'manifest.json');
+        const files = [];
+        const add = async (name, content = name) => {
+            const filename = path.join(suite, name);
+            await mkdir(path.dirname(filename), { recursive: true });
+            await writeFile(filename, content, { mode: 0o755 });
+            files.push({ path: name, size: Buffer.byteLength(content), sha256: createHash('sha256').update(content).digest('hex') });
+        };
+        const save = (entries = files, formatVersion = 3) =>
+            writeFile(manifest, JSON.stringify({ formatVersion, files: entries }));
+        const listing = (entries = files) =>
+            ['manifest.json', ...entries.map(file => file.path)].map(name => `bundle/${name}`).join('\n');
+        const cli = 'tealc' + suffix;
+        for (const name of [cli, ...['teal-fmt', 'teal-lsp', 'teal-dap'].map(tool => tool + suffix),
+            'toolchain.json', 'LICENSE.txt', 'NOTICE.txt', 'runtime/config/config.toml',
+            ...['data', 'device', 'net', 'system'].map(name => `runtime/packages/${name}/package.toml`),
+            'runtime/packages/data/src/lib.tl']) await add(name);
+        await save();
+        assert.doesNotThrow(() => validateToolchainArchiveListing(listing(), target));
+        assert.equal(await verifyToolchainDistribution(suite, target), await realpath(suite));
+        for (const required of ['LICENSE.txt', 'runtime/packages/data/package.toml', 'teal-lsp' + suffix]) {
+            const missing = files.filter(file => file.path !== required);
+            assert.throws(() => validateToolchainArchiveListing(listing(missing), target), /Incomplete Teal Language/);
+            await save(missing);
+            await assert.rejects(verifyToolchainDistribution(suite, target), /Missing toolchain executable or release metadata/);
+        }
+        await save(files, 1);
+        await assert.rejects(verifyToolchainDistribution(suite, target), /Invalid Teal Language distribution manifest version/);
+        await save();
+        const oldCli = 'teal' + suffix;
+        assert.throws(() => validateToolchainArchiveListing(listing() + `
+bundle/${oldCli}`, target), /Ambiguous distribution CLI/);
+        await writeFile(path.join(suite, oldCli), 'old');
+        await assert.rejects(verifyToolchainDistribution(suite, target), /Ambiguous distribution CLI/);
+        await rm(path.join(suite, oldCli));
+        for (const filename of ['runtime/packages/data/src/compiler.rs', 'runtime/packages/.hidden/src/lib.tl',
+            'runtime/packages/data/Cargo.toml', 'runtime/packages/shared/node_modules/input.toml']) {
+            assert.throws(() => validateToolchainArchiveListing(listing() + `
+bundle/${filename}`, target), /Unexpected distribution/);
+        }
+        await writeFile(path.join(suite, cli), 'tampered');
+        await assert.rejects(verifyToolchainDistribution(suite, target), /Distribution digest mismatch: tealc/);
+    }
+});

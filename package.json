@@ -175,7 +175,7 @@
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "description": "工具链绝对目录，包含同一版本的 teal、teal-fmt、teal-lsp、teal-dap 四个工具（Windows 使用 .exe）。远程工作区填写扩展宿主上的路径。留空从 PATH 选择同目录工具链；显式目录无效时不回退。"
+          "description": "工具链绝对目录，包含同一版本的 tealc（旧版为 teal）、teal-fmt、teal-lsp、teal-dap 四个工具（Windows 使用 .exe）。远程工作区填写扩展宿主上的路径。留空从 PATH 选择同目录工具链；显式目录无效时不回退。"
         },
         "teal.toolchain.release": {
           "type": "string",
@@ -205,7 +205,7 @@
           },
           "default": [],
           "scope": "resource",
-          "description": "传给 teal run 的 CLI 选项，例如 --permission-file permissions.toml；不包含程序文件或分隔符 --。不会自动授予宿主权限。"
+          "description": "传给 tealc run（旧版为 teal run）的 CLI 选项，例如 --build-profile release；不包含程序文件或分隔符 --。不会自动授予宿主权限。"
         },
         "teal.run.args": {
           "type": "array",
@@ -315,7 +315,7 @@
               },
               "permissionFile": {
                 "type": "string",
-                "description": "权限规则 TOML 文件；相对路径以 cwd 为基准。未指定时使用工具链的工作区权限配置。"
+                "description": "旧版工具链的权限规则 TOML 文件；新版 tealc 工具链不支持。相对路径以 cwd 为基准。"
               }
             }
           },

@@ -3,7 +3,7 @@ import { chmod, mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
-import { resolveToolchain, toolNames } from '../src/toolchain';
+import { resolveToolchain, resolveToolchainWithFallbacks, toolNames } from '../src/toolchain';
 import { executableName } from '../src/platform';
 
 async function fixture(name: string): Promise<string> {
@@ -104,4 +104,23 @@ test('Linux ignores Windows executables and files without execute permission', {
     } finally {
         await rm(root, { recursive: true, force: true });
     }
+});
+
+test('explicit, PATH and verified fallback directories resolve a renamed CLI without changing its role', async t => {
+    const root = await fixture('renamed');
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const modern = path.join(root, 'modern');
+    const legacy = path.join(root, 'legacy');
+    await tools(legacy, toolNames);
+    await tools(modern, ['tealc', ...toolNames.slice(1)]);
+    const currentCli = path.join(modern, executableName('tealc'));
+    assert.equal((await resolveToolchain(modern)).tools.teal, currentCli);
+    assert.equal((await resolveToolchain('', [modern, legacy].join(path.delimiter))).tools.teal, currentCli);
+    assert.equal((await resolveToolchainWithFallbacks('', [modern, legacy], '')).tools.teal, currentCli);
+    assert.equal((await resolveToolchain('', [legacy, modern].join(path.delimiter))).tools.teal,
+        path.join(legacy, executableName('teal')));
+    await tools(modern, ['teal']);
+    assert.equal((await resolveToolchain(modern)).tools.teal, currentCli);
+    await rm(currentCli);
+    assert.equal((await resolveToolchain(modern)).tools.teal, path.join(modern, executableName('teal')));
 });

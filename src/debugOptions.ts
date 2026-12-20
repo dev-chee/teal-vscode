@@ -1,6 +1,7 @@
 import { stat } from 'node:fs/promises';
 import * as path from 'node:path';
 import { isIP } from 'node:net';
+import { isLanguageCli } from './toolchain';
 import { stringArray } from './configuration';
 import { saveProgram, type SourceDocument } from './documents';
 
@@ -26,6 +27,14 @@ export function validateLaunchOptions(config: Record<string, unknown>): void {
     }
     for (const field of ['args', 'allow', 'warn', 'deny', 'forbid']) {
         if (config[field] !== undefined) stringArray(config[field], `Teal ${field}`);
+    }
+}
+
+/** 新语言工具链不接受权限文件；拒绝而不是让适配器静默忽略旧授权。 */
+export function validateToolchainLaunchOptions(config: Record<string, unknown>, cli: string): void {
+    if (config.request === 'launch' && 'permissionFile' in config
+        && isLanguageCli(cli)) {
+        throw new Error('permissionFile is not supported by the tealc toolchain. Remove it for ordinary programs or attach to the embedding host that owns permissions.');
     }
 }
 

@@ -3,9 +3,14 @@ import { constants } from 'node:fs';
 import { executableName } from './platform';
 import * as path from 'node:path';
 
-/** 同一发行目录提供 CLI、格式化器、语言服务和调试适配器。 */
+/** 键表示工具角色；CLI 文件名优先 tealc，旧版仍为 teal。 */
 export const toolNames = ['teal', 'teal-fmt', 'teal-lsp', 'teal-dap'] as const;
 export type ToolName = typeof toolNames[number];
+
+export function isLanguageCli(file: string): boolean {
+    return path.basename(file) === executableName('tealc');
+}
+
 export interface Toolchain {
     directory: string;
     tools: Partial<Record<ToolName, string>>;
@@ -17,12 +22,15 @@ export async function inspectToolchain(directory: string): Promise<Toolchain | u
         const canonical = await realpath(directory);
         const tools: Toolchain['tools'] = {};
         await Promise.all(toolNames.map(async (name) => {
-            const executable = path.join(canonical, executableName(name));
-            try {
-                if (!(await stat(executable)).isFile()) return;
-                if (process.platform !== 'win32') await access(executable, constants.X_OK);
-                tools[name] = executable;
-            } catch { /* 缺少任一工具时此目录不是可用工具链。 */ }
+            for (const stem of name === 'teal' ? ['tealc', name] : [name]) {
+                const executable = path.join(canonical, executableName(stem));
+                try {
+                    if (!(await stat(executable)).isFile()) continue;
+                    if (process.platform !== 'win32') await access(executable, constants.X_OK);
+                    tools[name] = executable;
+                    break;
+                } catch { /* 缺少任一工具时此目录不是可用工具链。 */ }
+            }
         }));
         return { directory: canonical, tools };
     } catch {

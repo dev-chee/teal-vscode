@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -10,22 +10,32 @@ import { runArguments } from '../src/configuration';
 import { prepareDebugConfiguration } from '../src/debugOptions';
 import { LanguageSessions, type LanguageGroup } from '../src/languageSessions';
 import { executableName } from '../src/platform';
-import { resolveToolchain, toolNames } from '../src/toolchain';
+import { isLanguageCli, resolveToolchain, toolNames } from '../src/toolchain';
 import { ProtocolPeer } from './helpers/protocolPeer';
 
 const toolchain = process.env.TEAL_TOOLCHAIN_PATH;
 assert.ok(toolchain, 'Set TEAL_TOOLCHAIN_PATH to rebuilt native Teal executables');
-const teal = path.join(toolchain, executableName('teal'));
 const document = (file: string) => ({ path: file, uri: pathToFileURL(file).toString() });
 
 test('CLI receives generated run arguments, Unicode arguments and synchronous terminal input', async () => {
     const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-cli-integration-')));
     try {
-        assert.deepEqual(Object.keys((await resolveToolchain(toolchain)).tools).sort(), [...toolNames].sort());
+        const resolved = await resolveToolchain(toolchain);
+        assert.deepEqual(Object.keys(resolved.tools).sort(), [...toolNames].sort());
+        const teal = resolved.tools.teal;
+        assert.ok(teal);
         const program = path.join(root, '中文 with spaces.tl');
-        await writeFile(program, 'host "system/environment" as system { fn args() -> [string]; }\ntask main() -> i32 { let args = system::args(); if args[0] != "a b" { exit(17); } if args[1] != "中文" { exit(19); } if input() != "stdin value" { exit(18); } return 0; }\n');
+        const current = isLanguageCli(teal);
+        const installedPackages = path.join(toolchain, 'runtime/packages');
+        const runtimePackages = await access(installedPackages).then(() => installedPackages,
+            () => path.resolve(toolchain, '../../packages'));
+        const env = current ? { ...process.env, TEAL_PACKAGE_PATHS: process.env.TEAL_PACKAGE_PATHS ?? runtimePackages } : process.env;
+        const argsOptions = current ? ['--build-profile', 'release'] : ['--permission-file', 'permissions.toml'];
+        await writeFile(program, current
+            ? 'use system::args; task main() -> i32 { let values = args(); if values[0] != "a b" { exit(17); } if values[1] != "中文" { exit(19); } if input() != "stdin value" { exit(18); } return 0; }\n'
+            : 'host "system/environment" as system { fn args() -> [string]; }\ntask main() -> i32 { let args = system::args(); if args[0] != "a b" { exit(17); } if args[1] != "中文" { exit(19); } if input() != "stdin value" { exit(18); } return 0; }\n');
         await writeFile(path.join(root, 'permissions.toml'), '[permissions]\nrules = []\n');
-        const result = spawnSync(teal, runArguments(program, ['--permission-file', 'permissions.toml'], ['a b', '中文']), { cwd: root, input: 'stdin value\n', encoding: 'utf8', timeout: Number(process.env.TEAL_TEST_TIMEOUT_MS ?? 20_000) });
+        const result = spawnSync(teal, runArguments(program, argsOptions, ['a b', '中文'], teal), { cwd: root, env, input: 'stdin value\n', encoding: 'utf8', timeout: Number(process.env.TEAL_TEST_TIMEOUT_MS ?? 20_000) });
         assert.ifError(result.error);
         assert.equal(result.status, 0, result.stderr);
     } finally { await rm(root, { recursive: true, force: true }); }
@@ -84,7 +94,9 @@ test('normalized launch options reach real DAP and support stop, stack trace and
         const program = path.join(root, 'main.tl');
         await writeFile(program, 'task main() -> i32 { let value = 1; print(value); return 0; }\n');
         await writeFile(path.join(root, 'permissions.toml'), '[permissions]\nrules = []\n');
-        const config = await prepareDebugConfiguration({ type: 'teal', request: 'launch', name: 'probe', program, permissionFile: 'permissions.toml', stopOnEntry: true }, { baseDirectory: root, documents: [] });
+        const current = isLanguageCli((await resolveToolchain(toolchain)).tools.teal ?? '');
+        const options = current ? {} : { permissionFile: 'permissions.toml' };
+        const config = await prepareDebugConfiguration({ type: 'teal', request: 'launch', name: 'probe', program, ...options, stopOnEntry: true }, { baseDirectory: root, documents: [] });
         await peer.response(peer.dap('initialize', { adapterID: 'teal', supportsRunInTerminalRequest: true }));
         const seq = peer.dap('launch', config);
         const terminal = await peer.wait((message) => message.type === 'request' && message.command === 'runInTerminal');
@@ -92,7 +104,8 @@ test('normalized launch options reach real DAP and support stop, stack trace and
         assert.ok(args);
         assert.equal(terminal.arguments?.kind, 'integrated');
         assert.ok(!args.includes('--tier'));
-        assert.equal(args[args.indexOf('--permission-file') + 1], path.join(root, 'permissions.toml'));
+        if (current) assert.ok(!args.includes('--permission-file'));
+        else assert.equal(args[args.indexOf('--permission-file') + 1], path.join(root, 'permissions.toml'));
         child = spawn(args[0], args.slice(1), { cwd: terminal.arguments?.cwd, env, stdio: 'ignore' });
         const exited = once(child, 'exit');
         void exited.catch(() => {});

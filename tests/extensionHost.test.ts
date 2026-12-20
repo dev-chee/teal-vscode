@@ -8,6 +8,7 @@ import Mocha from 'mocha';
 import * as vscode from 'vscode';
 import { DebugConfigurations } from '../src/execution';
 import { executableName, isWithinRoot } from '../src/platform';
+import { isLanguageCli, resolveToolchain } from '../src/toolchain';
 import { waitForWatcher } from './watcherReadiness';
 
 export function run(): Promise<void> {
@@ -17,6 +18,10 @@ export function run(): Promise<void> {
     mocha.suite.timeout(60_000);
 
     suite('Teal extension host', () => {
+        async function selectedLanguageToolchain(): Promise<boolean> {
+            return isLanguageCli((await resolveToolchain(process.env.TEAL_TOOLCHAIN_PATH!)).tools.teal ?? '');
+        }
+
         async function waitFor<T>(action: () => Promise<T | undefined>, message: string, timeoutMs = 12_000): Promise<T> {
             const deadline = Date.now() + timeoutMs;
             let result: T | undefined;
@@ -478,7 +483,7 @@ export function run(): Promise<void> {
                 assert.equal(await vscode.debug.startDebugging(undefined, {
                     type: 'teal', request: 'launch', name: 'DAP integration', program: source,
                     cwd: root, console: 'integratedTerminal', stopOnEntry: true,
-                    permissionFile: 'permissions.toml',
+                    ...((await selectedLanguageToolchain()) ? {} : { permissionFile: 'permissions.toml' }),
                 }), true, 'VS Code must accept the Teal launch configuration');
                 const deadline = Date.now() + 35_000;
                 while (!stopped[0] && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 200));
@@ -588,6 +593,7 @@ export function run(): Promise<void> {
             const config = vscode.workspace.getConfiguration('teal', vscode.Uri.file(source));
             const priorToolchain = config.inspect<string>('toolchain.path')?.globalValue;
             const priorOptions = config.inspect<string[]>('run.options')?.globalValue;
+            const current = await selectedLanguageToolchain();
             let taskExecution: vscode.TaskExecution | undefined;
             const ended = new Promise<vscode.TaskProcessEndEvent>((resolve) => {
                 const listener = vscode.tasks.onDidEndTaskProcess((event) => {
@@ -598,10 +604,12 @@ export function run(): Promise<void> {
                 });
             });
             try {
-                await writeFile(source, 'host "system/environment" as system { fn args() -> [string]; }\ntask main() -> i32 {\n    let args = system::args();\n    if args[0] != "argument with spaces" { exit(17); }\n    if args[1] != "中文 argument" { exit(19); }\n    if input() != "stdin value" { exit(18); }\n    return 0;\n}\n');
+                const argSource = current ? ['use system::args;', 'args()']
+                    : ['host "system/environment" as system { fn args() -> [string]; }', 'system::args()'];
+                await writeFile(source, argSource[0] + '\ntask main() -> i32 {\n    let args = ' + argSource[1] + ';\n    if args[0] != "argument with spaces" { exit(17); }\n    if args[1] != "中文 argument" { exit(19); }\n    if input() != "stdin value" { exit(18); }\n    return 0;\n}\n');
                 await writeFile(permissions, '[permissions]\nrules = []\n');
                 await config.update('toolchain.path', process.env.TEAL_TOOLCHAIN_PATH!, vscode.ConfigurationTarget.Global);
-                await config.update('run.options', ['--permission-file', permissions], vscode.ConfigurationTarget.Global);
+                await config.update('run.options', current ? ['--build-profile', 'release'] : ['--permission-file', permissions], vscode.ConfigurationTarget.Global);
                 await config.update('run.args', ['argument with spaces', '中文 argument'], vscode.ConfigurationTarget.Global);
                 taskExecution = await vscode.commands.executeCommand<vscode.TaskExecution>('teal.runFile', vscode.Uri.file(source));
                 assert.ok(taskExecution, 'teal.runFile must return the started ProcessExecution task');

@@ -6,7 +6,10 @@ const { createHash } = require('node:crypto');
 const path = require('node:path');
 const distribution = require('./toolchain-targets.json');
 // 同一份完整性清单覆盖所有工具入口。
-const tools = ['teal', 'teal-fmt', 'teal-lsp', 'teal-dap'];
+const companionTools = ['teal-fmt', 'teal-lsp', 'teal-dap'];
+const languageReleaseFiles = ['LICENSE.txt', 'NOTICE.txt',
+    ...['data', 'device', 'net', 'system'].map(name => `runtime/packages/${name}/package.toml`)];
+const languagePackageExtensions = new Set(['.tl', '.toml', '.json', '.md', '.txt', '.tlm']);
 const installationConfig = 'runtime/config/config.toml';
 const runtimeExtensions = new Set(['.tl', '.tlm', '.toml', '.json', '.md', '.txt', '.bin']);
 const manualExtensions = new Set(['.html', '.md', '.json']);
@@ -86,6 +89,22 @@ function allowedRuntimeFile(name) {
         && allowedExtensions.has(path.posix.extname(name));
 }
 
+/** 两个发行布局互斥；清单保留实际可执行文件名，而非 VS Code 工具角色。 */
+function distributionLayout(suffix, contains) {
+    const current = contains('tealc' + suffix);
+    if (current && contains('teal' + suffix)) throw new Error('Ambiguous distribution CLI: found both tealc and teal.');
+    const executableFiles = [current ? 'tealc' : 'teal', ...companionTools].map(tool => tool + suffix);
+    const requiredFiles = new Set([...executableFiles, 'toolchain.json']);
+    if (current) for (const file of languageReleaseFiles) requiredFiles.add(file);
+    const runtimeFile = current
+        ? name => name === installationConfig || name.startsWith('runtime/packages/')
+            && name.split('/').every(part => part && !part.startsWith('.') && !/[\\:\0]/.test(part)
+                && !['target', 'node_modules', 'Cargo.toml', 'Cargo.lock'].includes(part))
+            && languagePackageExtensions.has(path.posix.extname(name))
+        : allowedRuntimeFile;
+    return { current, executableFiles, requiredFiles, runtimeFile };
+}
+
 /** 嵌套资源需要在解压前拒绝链接和特殊文件，防止后续条目通过链接写出暂存目录。 */
 function validateToolchainArchiveTypes(listing) {
     const entries = listing.split(/\r?\n/).filter(Boolean);
@@ -99,8 +118,9 @@ function validateToolchainArchiveListing(listing, target) {
     if (!Object.hasOwn(distribution.targets, target)) throw new Error(`Unsupported target: ${target}`);
     const layout = desktopLayout(target);
     const suffix = target.startsWith('win32-') ? '.exe' : '';
-    const allowed = new Set([...tools.map(tool => tool + suffix), 'toolchain.json', 'manifest.json']);
     const entries = listing.split(/\r?\n/).filter(Boolean);
+    const { current, requiredFiles, runtimeFile } = distributionLayout(suffix,
+        name => entries.some(entry => entry.split('/').length === 2 && entry.endsWith(`/${name}`)));
     // Rust tar 的目录名不带末尾 /；从子条目收集父目录，不依赖归档条目顺序。
     const directories = new Set();
     for (const entry of entries) {
@@ -121,8 +141,9 @@ function validateToolchainArchiveListing(listing, target) {
         const relative = parts.slice(1).join('/');
         const directory = entry.endsWith('/') || directories.has(name);
         const allowedEntry = parts.length === 1 ? directory : directory
-            ? parts[1] === 'runtime' || allowedDesktopDirectory(relative, layout)
-            : allowed.has(relative) || allowedRuntimeFile(relative) || allowedDesktopFile(relative, layout);
+            ? parts[1] === 'runtime' || !current && allowedDesktopDirectory(relative, layout)
+            : relative === 'manifest.json' || requiredFiles.has(relative) || runtimeFile(relative)
+                || !current && allowedDesktopFile(relative, layout);
         if (parts[0] !== root || seen.has(name)
             || !allowedEntry) {
             throw new Error(`Unexpected distribution archive entry: ${entry}`);
@@ -132,6 +153,9 @@ function validateToolchainArchiveListing(listing, target) {
         if (!directory) files.add(relative);
     }
     if (!seen.size) throw new Error('Empty distribution archive.');
+    if (current && [...requiredFiles, installationConfig, 'manifest.json'].some(name => !files.has(name))) {
+        throw new Error('Incomplete Teal Language distribution archive.');
+    }
     if (foundDesktop) requireDesktopFiles(files, layout);
 }
 
@@ -140,27 +164,30 @@ async function verifyToolchainDistribution(directory, target) {
     const root = await realpath(directory);
     const windows = target.startsWith('win32-');
     const layout = desktopLayout(target);
-    for (const tool of tools) {
-        const file = path.join(root, tool + (windows ? '.exe' : ''));
-        const info = await lstat(file);
-        if (!info.isFile() || !info.size) throw new Error(`Invalid tool: ${tool}`);
-        if (!windows) await access(file, constants.X_OK);
-    }
-    const allowed = new Set(tools
-        .map(tool => tool + (windows ? '.exe' : '')));
-    allowed.add('toolchain.json');
     const manifestPath = path.join(root, 'manifest.json');
     if (!(await lstat(manifestPath)).isFile()) throw new Error('Missing distribution manifest.');
     const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
     if (![1, 3].includes(manifest?.formatVersion) || !Array.isArray(manifest.files) || !manifest.files.length) {
         throw new Error('Missing or invalid distribution manifest.');
     }
+    // 从实际目录选择布局；清单不能把未登记的 CLI 或另一个布局的文件藏起来。
+    const actualRootNames = new Set((await readdir(root)).map(name => windows ? name.toLowerCase() : name));
+    const suffix = windows ? '.exe' : '';
+    const { current, executableFiles, requiredFiles: allowed, runtimeFile } = distributionLayout(suffix,
+        name => actualRootNames.has(name));
+    if (current && manifest.formatVersion !== 3) throw new Error('Invalid Teal Language distribution manifest version.');
+    for (const tool of executableFiles) {
+        const file = path.join(root, tool);
+        const info = await lstat(file);
+        if (!info.isFile() || !info.size) throw new Error(`Invalid tool: ${tool}`);
+        if (!windows) await access(file, constants.X_OK);
+    }
     const seen = new Map();
     const directories = new Set();
     for (const file of manifest.files) {
         // 同一清单保护工具和外置运行脚本，不允许借 runtime 路径附带宿主实现。
-        if (typeof file?.path !== 'string' || (!allowed.has(file.path) && !allowedRuntimeFile(file.path)
-            && !allowedDesktopFile(file.path, layout)) || seen.has(file.path)) {
+        if (typeof file?.path !== 'string' || (!allowed.has(file.path) && !runtimeFile(file.path)
+            && (current || !allowedDesktopFile(file.path, layout))) || seen.has(file.path)) {
             throw new Error(`Invalid distribution path: ${file?.path}`);
         }
         seen.set(file.path, file);
@@ -172,11 +199,12 @@ async function verifyToolchainDistribution(directory, target) {
         const parts = file.path.split('/');
         for (let index = 1; index < parts.length; index++) directories.add(parts.slice(0, index).join('/'));
     }
-    if (manifest.formatVersion === 3 && [...allowed].some(name => !seen.has(name))) {
+    if ((current || manifest.formatVersion === 3) && [...allowed].some(name => !seen.has(name))) {
         throw new Error('Missing toolchain executable or release metadata.');
     }
-    // 第 3 版 macOS 根入口直接启动应用包内的 CLI。
-    if ((manifest.formatVersion === 3 && layout.mac) || [...seen.keys()].some(name => allowedDesktopFile(name, layout))) {
+    // 旧布局的第 3 版 macOS 入口启动应用包内 CLI；语言工具链直接运行 tealc。
+    if (!current && (manifest.formatVersion === 3 && layout.mac
+        || [...seen.keys()].some(name => allowedDesktopFile(name, layout)))) {
         requireDesktopFiles(seen, layout);
         if (layout.mac) {
             for (const [name, entry] of seen) {
