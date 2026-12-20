@@ -82,7 +82,7 @@ sh ./install.sh
 
 配套的 `tealc lsp` 区分属性、函数与方法、参数、字段、枚举成员、类型和泛型参数，并标记常量与声明；字符串、插值及转义继续使用静态高亮。服务端更新需要重新构建对应环境的 `tealc`，然后执行 **Teal: 重启语言服务器**；仅更新扩展不会替换本地工具链。
 
-Windows 本地启动语言服务器前会将实际的 `tealc.exe` 复制到临时目录后通过 `lsp` 子命令启动，因此 `teal\target\release` 中的文件不会被语言服务器进程占用，构建期间可以直接替换它。
+Windows 本地启动语言服务器前会将实际的 `tealc.exe` 复制到临时目录后通过 `lsp` 子命令启动，因此 源工具链目录 中的文件不会被语言服务器进程占用，构建期间可以直接替换它。
 
 `teal.lsp.entryFiles` 可显式选择已登记或按约定发现的根分析文件，相对路径以所属工作区文件夹为基准。项目可以登记深层的 `[[bin]]` 和 `[[test]]` 目标，约定入口包括 `src/main.tl`、`src/lib.tl` 和 `tests/` 下的直接 `.tl` 文件。设为空数组时，服务端在诊断或查询时按需选择入口，普通模块沿所属声明树分析。
 
@@ -187,18 +187,19 @@ pnpm run typecheck
 pnpm run lint
 pnpm run build
 pnpm run test:unit
-$env:TEAL_TOOLCHAIN_PATH = 'd:\teal-lang\target\release'
+$env:TEAL_TOOLCHAIN_PATH = 'D:\tools\teal-lang\bin'
+$env:TEAL_PACKAGE_PATHS = 'D:\teal-lang\packages'
 $env:VSCODE_EXECUTABLE_PATH = 'C:\Program Files\Microsoft VS Code\Code.exe'
 pnpm test
 pnpm run package
 ```
 
-`pnpm run test:unit` 在 Windows/Linux/macOS 均可运行，覆盖配置校验、文档保存、工具链解析和 LSP 会话调度，不启动 VS Code，也不要求 Teal 二进制。`pnpm test` 支持 Windows/Linux/macOS x64 与 ARM64；Linux 无图形环境时使用 `xvfb-run --auto-servernum pnpm test`。测试前将两个环境变量改成实际路径，并先从本次 Teal 源码构建工具链；测试使用隔离的 VS Code 配置目录。在源码目录按 F5 启动扩展开发宿主，在新窗口中配置本地工具链路径。`pnpm run watch` 用于持续构建。普通打包只包含捆绑后的扩展代码、语言资源和文档；GitLab 发布 job 使用经校验的 `--toolchain-path-file` 将单一目标的 Teal 分发包放入 `dist/toolchain` 后再生成 VSIX。依赖许可保存在 `THIRD_PARTY_NOTICES.md`。
+`pnpm run test:unit` 在 Windows/Linux/macOS 均可运行，覆盖配置校验、文档保存、工具链解析和 LSP 会话调度，不启动 VS Code，也不要求 Teal 二进制。`pnpm test` 支持 Windows/Linux/macOS x64 与 ARM64；Linux 无图形环境时使用 `xvfb-run --auto-servernum pnpm test`。测试前先安装本次工具链并将环境变量改为实际路径；如果使用解压发行包，源码包路径改为发行目录的 `runtime/packages`；测试使用隔离的 VS Code 配置目录。在源码目录按 F5 启动扩展开发宿主，在新窗口中配置本地工具链路径。`pnpm run watch` 用于持续构建。普通打包只包含捆绑后的扩展代码、语言资源和文档；GitLab 发布 job 使用经校验的 `--toolchain-path-file` 将单一目标的 Teal 分发包放入 `dist/toolchain` 后再生成 VSIX。依赖许可保存在 `THIRD_PARTY_NOTICES.md`。
 
 在 WSL 中验证真实工具链：
 
 ```bash
-TEAL_TOOLCHAIN_PATH=/home/yourname/.teal/bin pnpm run test:toolchain
+TEAL_TOOLCHAIN_PATH="$HOME/.teal/bin" TEAL_PACKAGE_PATHS=/mnt/d/teal-lang/packages pnpm run test:toolchain
 ```
 
 `test:toolchain` 在全部目标的原生或模拟执行环境均可运行，覆盖 CLI 参数与输入、嵌套工作区 LSP 刷新、DAP 启动/暂停/继续；它不替代 VS Code 扩展宿主端到端测试。测试入口会重新编译并清理旧测试产物，避免已删除的测试继续运行。
