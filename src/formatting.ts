@@ -3,7 +3,7 @@ import { stat } from 'node:fs/promises';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { isLocalTealDocument } from './documents';
-import { executable, isSupported } from './environment';
+import { toolInvocation, isSupported } from './environment';
 
 /** 向当前工作区的格式化器发送内存正文，仅应用仍对应当前版本的完整编辑。 */
 export async function provideFormattingEdits(document: vscode.TextDocument, token: vscode.CancellationToken): Promise<vscode.TextEdit[]> {
@@ -15,7 +15,7 @@ export async function provideFormattingEdits(document: vscode.TextDocument, toke
         throw error;
     });
     if (metadata && (metadata.mode & 0o222) === 0) return [];
-    const command = await executable('teal-fmt', document.uri);
+    const { command, args } = await toolInvocation('teal-fmt', document.uri);
     if (document.isClosed || document.version !== version || token.isCancellationRequested) return [];
 
     const cancellation = new AbortController();
@@ -24,7 +24,7 @@ export async function provideFormattingEdits(document: vscode.TextDocument, toke
         const formatted = await new Promise<string>((resolve, reject) => {
             const file = document.uri.fsPath;
             const cwd = vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath ?? path.dirname(file);
-            const child = execFile(command, ['--stdin-filepath', file], {
+            const child = execFile(command, [...args, '--stdin-filepath', file], {
                 cwd, windowsHide: true, encoding: 'utf8',
                 maxBuffer: 32 * 1024 * 1024, signal: cancellation.signal,
             }, (error, stdout) => error ? reject(error) : resolve(stdout));

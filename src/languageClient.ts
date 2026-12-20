@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import { CloseAction, ErrorAction, LanguageClient, State, type LanguageClientOptions } from 'vscode-languageclient/node';
 import { stringArray } from './configuration';
 import { isLocalTealDocument } from './documents';
-import { executable, isSupported } from './environment';
+import { toolInvocation, isSupported } from './environment';
 import { LanguagePaths, resolveDocumentPaths, type ResolvedDocumentPaths } from './languagePaths';
 import { LanguageDiagnostics } from './languageDiagnostics';
 import { LanguageSessions, type LanguageGroup, type LanguageSession } from './languageSessions';
@@ -64,7 +64,7 @@ export class LanguageClients {
     private async start(group: Group): Promise<LanguageSession> {
         const config = vscode.workspace.getConfiguration('teal', group.folder.uri);
         const entryFiles = stringArray(config.get('lsp.entryFiles', []), 'teal.lsp.entryFiles').map((file) => path.resolve(group.root, file));
-        const sourceCommand = await executable('teal-lsp', group.folder.uri);
+        const { command: sourceCommand, args } = await toolInvocation('teal-lsp', group.folder.uri);
         const command = await stageLanguageServerExecutable(sourceCommand);
         const diagnostics = new LanguageDiagnostics<vscode.Uri, vscode.Diagnostic>(group.key, file => this.sessions.owner(file));
         let clientPaths: LanguagePaths | undefined;
@@ -145,7 +145,7 @@ export class LanguageClients {
                     super.error(message, data, stopping ? false : showNotification);
                 }
             }('teal', `Teal (${group.folder.name})`, () => {
-                server = launchLanguageServer(command, group.root, environment, message => this.reporter.output.appendLine(message));
+                server = launchLanguageServer(command, group.root, environment, message => this.reporter.output.appendLine(message), args);
                 return server.ready;
             }, options);
             client = active;

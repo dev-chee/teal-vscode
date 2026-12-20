@@ -8,7 +8,7 @@ import * as path from 'node:path';
 import { promisify } from 'node:util';
 import * as vscode from 'vscode';
 import { activate, deactivate } from '../src/extension';
-import { executable } from '../src/environment';
+import { executable, toolInvocation } from '../src/environment';
 import { executableName, toolchainTargets } from '../src/platform';
 import { releaseAssetName } from '../src/toolchainDownloadCore';
 import { writeRuntimeFixture } from './helpers/toolchainFixture.cjs';
@@ -118,7 +118,9 @@ export async function run(): Promise<void> {
         assert.equal(metadata.length, 2);
         for (let i = 0; i < folders.length; i++) {
             for (const tool of ['teal'] as const) {
-                assert.equal(await executable(tool, folders[i]), path.join(path.dirname(selected[i]), executableName(tool)));
+                const invocation = await toolInvocation(tool, folders[i]);
+                assert.equal(invocation.command, path.join(path.dirname(selected[i]), executableName(tool)));
+                assert.deepEqual(invocation.args, []);
             }
         }
         await deactivate();

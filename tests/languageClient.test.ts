@@ -20,6 +20,7 @@ const noop = () => ({ dispose() {} });
 let entries: unknown = [];
 let fault: 'constructor' | 'watcher' | 'listener' | 'start' | undefined;
 let executableFile = '';
+let executableArgs: string[] = [];
 let disposedClients = 0;
 let disposedWatchers = 0;
 let exerciseProcess = false;
@@ -85,7 +86,7 @@ class Client {
 loader._load = (request, parent, isMain) => {
     if (request === 'vscode') return vscode;
     if (request === 'vscode-languageclient/node') return { LanguageClient: Client, State: { Running: 2 }, CloseAction: {}, ErrorAction: {} };
-    if (request === './environment' && parent?.filename.endsWith('languageClient.js')) return { isSupported: () => true, executable: async () => executableFile };
+    if (request === './environment' && parent?.filename.endsWith('languageClient.js')) return { isSupported: () => true, toolInvocation: async () => ({ command: executableFile, args: executableArgs, cli: executableFile }) };
     return originalLoad.call(Module, request, parent, isMain);
 };
 const { LanguageClients } = load('../src/languageClient') as typeof import('../src/languageClient');
@@ -134,7 +135,9 @@ for (const failure of ['configuration', 'constructor', 'watcher', 'listener', 's
 
 test('restart recovers from shutdown timeout and launches a fresh copy of the configured toolchain', async t => {
     const directory = await mkdtemp(path.join(tmpdir(), 'teal-client-restart-'));
-    executableFile = path.join(directory, 'teal.exe');
+    executableFile = path.join(directory, 'tealc.exe');
+    executableArgs = ['lsp'];
+    t.after(() => { executableArgs = []; });
     await writeFile(executableFile, 'first image');
     entries = [];
     fault = undefined;
@@ -145,7 +148,8 @@ test('restart recovers from shutdown timeout and launches a fresh copy of the co
     const stage = executables.stageLanguageServerExecutable;
     t.mock.method(executables, 'stageLanguageServerExecutable', (file: string) => stage(file, 'win32'));
     t.mock.method(childProcess, 'spawn', (file: string, args: string[]) => {
-        assert.deepEqual(args, []);
+        assert.deepEqual(args, ['lsp']);
+        assert.equal(path.basename(file), 'tealc.exe');
         assert.ok(children.every(child => child.exitCode !== null || child.signalCode !== null));
         const child = spawn(process.execPath, ['-e', 'process.stdin.resume()']);
         copies.push(file);

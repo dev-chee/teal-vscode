@@ -16,7 +16,7 @@ async function distribution(root: string): Promise<string> {
         await writeFile(executable, 'fixture executable');
         await chmod(executable, 0o755);
     }
-    await writeFile(formats, 'fixture formats');
+    await writeFile(formats, '{}');
     const config = 'runtime/config/config.toml';
     const manual = 'runtime/docs/index.html';
     for (const [name, text] of [[config, 'version = 17\n'], [manual, '<h1>Teal manual</h1>\n']]) {

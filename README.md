@@ -15,24 +15,24 @@
 受信任工作区会在没有本地完整工具链时自动安装托管工具链；也可以先在 Teal 源码仓库构建：
 
 ```powershell
-cargo build --release --locked --package teal --bins
+.\install.ps1 -Prefix 'D:\tools\teal-lang'
 ```
 
-在 VS Code 设置中搜索 `teal.toolchain.path`，填写构建输出的**绝对目录**，例如：
+在 VS Code 设置中搜索 `teal.toolchain.path`，填写工具链安装的**绝对目录**，例如：
 
 ```json
 {
-    "teal.toolchain.path": "d:\\teal-lang\\target\\release"
+    "teal.toolchain.path": "d:\\tools\\teal-lang\\bin"
 }
 ```
 
-请在 `d:\teal-lang` 中执行构建命令。该目录应包含同一次构建的 `tealc.exe`、`teal-lsp.exe`、`teal-dap.exe` 和 `teal-fmt.exe`。也可使用 Teal 分发目录，包含 `tealc.exe`、`runtime/` 资源和标准包源码。旧版本的主程序仍可命名为 `teal.exe`；同目录同时存在时优先使用 `tealc.exe`。使用集成终端调试时，工具链必须包含本项目配套的 DAP `console` 支持。
+请在 `d:\teal-lang` 中执行安装命令。配置路径应指向同一个已解压的发行目录，或源码安装前缀的 `bin` 目录。新版仅含一个可执行文件 `tealc.exe` 和带有 `executableLayout: "multicall-v1"` 的 `toolchain.json`；扩展直接运行 `tealc lsp`、`tealc dap` 和 `tealc fmt`。从源码安装时使用语言仓库的 `install.ps1` 生成配置标记；普通 Cargo 构建只生成程序，不是完整的安装目录。旧四工具目录仍可识别。
 
 新版语言工具链的标准源码包需要显式选择。使用解压后的工具链时，在启动 VS Code 前将 `TEAL_PACKAGE_PATHS` 指向同一发行目录的 `runtime/packages`；使用源码构建时指向语言仓库的 `packages`。简单程序不需要此设置。
 
-配置为空时，按 PATH 顺序寻找第一个包含全部四个工具的目录，不跨目录拼接版本。显式目录无效时直接提示，不回退 PATH。PATH 中的空项或相对目录不参与查找；变更系统 PATH 后需要重启 VSCode。
+配置为空时，按 PATH 顺序寻找第一个完整工具链目录，不跨目录拼接版本。显式目录无效时直接提示，不回退 PATH。PATH 中的空项或相对目录不参与查找；变更系统 PATH 后需要重启 VSCode。
 
-如果没有找到显式目录或 PATH 工具链，插件在受信任工作区自动安装托管工具链；也可执行 **Teal: 安装 Teal 工具链**。下载源为 `dev-chee/teal-vscode` 的公开 GitHub Releases，归档按当前宿主选择，并校验 GitHub 提供的 SHA-256 digest。归档附带四个工具、`runtime/` 运行资源和标准包 Teal 源码，并必须包含完整性清单：
+如果没有找到显式目录或 PATH 工具链，插件在受信任工作区自动安装托管工具链；也可执行 **Teal: 安装 Teal 工具链**。下载源为 `dev-chee/teal-vscode` 的公开 GitHub Releases，归档按当前宿主选择，并校验 GitHub 提供的 SHA-256 digest。归档附带 `tealc`、`runtime/` 运行资源和标准包 Teal 源码，并必须包含完整性清单：
 
 | 平台 | 发行归档 |
 | --- | --- |
@@ -43,7 +43,7 @@ cargo build --release --locked --package teal --bins
 
 平台按扩展宿主的操作系统、架构和 libc/ARM ABI 选择；无法确认 ABI 时仍可配置本地工具链，但不会猜测托管归档。下载源尚未发布对应平台时，安装会明确失败，不下载其他架构代替。
 
-托管工具链安装到扩展宿主的全局存储目录。`teal.toolchain.path` 始终优先；空配置时依次使用 PATH、已安装的托管工具链、以及 target VSIX 内已校验的工具链。最后一项仅是离线兜底，不阻止正常的自动更新；固定 `teal.toolchain.release` 时，包内 Release 必须与该标签一致，否则不使用包内工具链。`teal.toolchain.release` 默认为 `latest`，与 CI 共用分页规则，选择版本号最高且包含全部 9 平台归档的正式 `toolchain-vX.Y.Z` Release；固定标签也必须包含全部目标。重新执行安装会先解析 Release，再按解析版本复用缓存，避免 `latest` 永久停留旧版本。下载源必须提供对应平台归档及 SHA-256 digest。安装、缓存加载与包内工具链共用分发校验：四个工具必须是非空普通文件，Unix 下须可执行；根目录 `manifest.json` 覆盖该可执行文件、格式元数据和全部 `runtime/` 文件的相对路径、大小、SHA-256。包清单、实现源码、配置、模板和资源随包分发；Rust 等宿主实现源码、构建输入、符号链接及清单外文件会被拒绝。坏包不会切换当前安装，损坏的托管缓存或包内目录会被拒绝，可重新执行安装修复。
+托管工具链安装到扩展宿主的全局存储目录。`teal.toolchain.path` 始终优先；空配置时依次使用 PATH、已安装的托管工具链、以及 target VSIX 内已校验的工具链。最后一项仅是离线兜底，不阻止正常的自动更新；固定 `teal.toolchain.release` 时，包内 Release 必须与该标签一致，否则不使用包内工具链。`teal.toolchain.release` 默认为 `latest`，与 CI 共用分页规则，选择版本号最高且包含全部 9 平台归档的正式 `toolchain-vX.Y.Z` Release；固定标签也必须包含全部目标。重新执行安装会先解析 Release，再按解析版本复用缓存，避免 `latest` 永久停留旧版本。下载源必须提供对应平台归档及 SHA-256 digest。安装、缓存加载与包内工具链共用分发校验：可执行文件必须是非空普通文件，Unix 下须可执行；根目录 `manifest.json` 覆盖该可执行文件、格式元数据和全部 `runtime/` 文件的相对路径、大小、SHA-256。包清单、实现源码、配置、模板和资源随包分发；Rust 等宿主实现源码、构建输入、符号链接及清单外文件会被拒绝。坏包不会切换当前安装，损坏的托管缓存或包内目录会被拒绝，可重新执行安装修复。
 
 `teal.toolchain.autoUpdate` 默认为 `true`。插件激活时和每 6 小时检查托管版本，同宿主多窗口共享检查时间和安装锁；固定标签保持锁定。执行 **Teal: 检查并更新 Teal 工具链** 可立即检查，绕过节流和自动更新开关。显式路径和完整 PATH 始终优先；后台失败只写日志并保留旧版本。成功切换后刷新 LSP，已运行的程序和调试进程继续使用保留的旧目录。首次安装期间的工具调用等待准备完成。
 
@@ -59,18 +59,18 @@ cargo build --release --locked --package teal --bins
 
 ```bash
 cd /mnt/d/teal-lang
-cargo build --release --locked --package teal --bins
+sh ./install.sh
 ```
 
 在 WSL 远程设置中配置：
 
 ```json
 {
-    "teal.toolchain.path": "/mnt/d/teal-lang/target/release"
+    "teal.toolchain.path": "/home/yourname/.teal/bin"
 }
 ```
 
-该目录必须包含有执行权限的 Linux `tealc`（旧版为 `teal`）、`teal-lsp`、`teal-dap` 和 `teal-fmt`。WSL 配置使用 Linux 路径，不能填写 `d:\teal-lang` 或使用 Windows `.exe` 工具链。运行和集成终端调试均在 WSL 内执行；托管安装也发生在 WSL 扩展宿主内。
+该目录必须包含有执行权限的 Linux `tealc` 和对应的 `toolchain.json`。从源码安装时运行语言仓库的 `install.sh`，并在设置中填写其安装前缀下的 `bin`。WSL 配置使用 Linux 路径，不能填写 `d:\teal-lang` 或使用 Windows `.exe` 工具链。运行和集成终端调试均在 WSL 内执行；托管安装也发生在 WSL 扩展宿主内。
 
 ## 编辑
 
@@ -78,11 +78,11 @@ cargo build --release --locked --package teal --bins
 
 无需工具链即可获得静态语法高亮，涵盖配置属性、自定义及限定名属性、`symbol.@Attribute` 投影、函数、类型、模块和常量声明、`self`、通配符 `_`，以及字符串插值中的变量和字段路径。实际颜色由主题决定；启用语义高亮后，语言服务器返回的分类可能覆盖静态颜色。
 
-提供补全、诊断、悬停、签名帮助、定义、引用、重命名、文档及工作区符号、格式化和语义高亮。语言行为完全由本地 `teal-lsp` 决定；格式化固定使用四空格和 LF，语法不完整时可能返回空编辑。
+提供补全、诊断、悬停、签名帮助、定义、引用、重命名、文档及工作区符号、格式化和语义高亮。语言行为完全由本地 `tealc lsp` 决定；格式化固定使用四空格和 LF，语法不完整时可能返回空编辑。
 
-配套的 `teal-lsp` 区分属性、函数与方法、参数、字段、枚举成员、类型和泛型参数，并标记常量与声明；字符串、插值及转义继续使用静态高亮。服务端更新需要重新构建对应环境的 `teal-lsp`，然后执行 **Teal: 重启语言服务器**；仅更新扩展不会替换本地工具链。
+配套的 `tealc lsp` 区分属性、函数与方法、参数、字段、枚举成员、类型和泛型参数，并标记常量与声明；字符串、插值及转义继续使用静态高亮。服务端更新需要重新构建对应环境的 `tealc`，然后执行 **Teal: 重启语言服务器**；仅更新扩展不会替换本地工具链。
 
-Windows 本地启动语言服务器前会将 `teal-lsp.exe` 复制到临时目录后启动，因此 `teal\target\release` 中的文件不会被语言服务器进程占用，构建期间可以直接替换它。
+Windows 本地启动语言服务器前会将实际的 `tealc.exe` 复制到临时目录后通过 `lsp` 子命令启动，因此 `teal\target\release` 中的文件不会被语言服务器进程占用，构建期间可以直接替换它。
 
 `teal.lsp.entryFiles` 可显式选择已登记或按约定发现的根分析文件，相对路径以所属工作区文件夹为基准。项目可以登记深层的 `[[bin]]` 和 `[[test]]` 目标，约定入口包括 `src/main.tl`、`src/lib.tl` 和 `tests/` 下的直接 `.tl` 文件。设为空数组时，服务端在诊断或查询时按需选择入口，普通模块沿所属声明树分析。
 
@@ -146,7 +146,7 @@ Launch 支持 lint 数组 `allow`/`warn`/`deny`/`forbid`，以及 `compilerDebug
 普通程序也可以由同一工具链在目标环境启动 debuggee。
 
 ```powershell
-teal-dap --debuggee --listen 127.0.0.1:4711 --token YOUR_RANDOM_SECRET --program program.tl
+tealc dap --debuggee --listen 127.0.0.1:4711 --token YOUR_RANDOM_SECRET --program program.tl
 ```
 
 Agent 应用由 Rust 宿主通过 `teal-agent-sdk` 启动。宿主启用 `dap-attach` 后，使用它公布的回环端口
@@ -198,7 +198,7 @@ pnpm run package
 在 WSL 中验证真实工具链：
 
 ```bash
-TEAL_TOOLCHAIN_PATH=/mnt/d/teal-lang/target/release pnpm run test:toolchain
+TEAL_TOOLCHAIN_PATH=/home/yourname/.teal/bin pnpm run test:toolchain
 ```
 
 `test:toolchain` 在全部目标的原生或模拟执行环境均可运行，覆盖 CLI 参数与输入、嵌套工作区 LSP 刷新、DAP 启动/暂停/继续；它不替代 VS Code 扩展宿主端到端测试。测试入口会重新编译并清理旧测试产物，避免已删除的测试继续运行。

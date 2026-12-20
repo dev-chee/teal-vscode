@@ -188,7 +188,7 @@ test('installer verifies archive digest, executables and runtime resources', { s
             await writeFile(file, '#!/bin/sh\nexit 0\n');
             await chmod(file, 0o755);
         }
-        const content = Buffer.from('fixture runtime');
+        const content = Buffer.from(JSON.stringify({ fixture: 'fixture runtime' }));
         await writeFile(path.join(bundle, 'toolchain.json'), content);
         const runtimeManifest = { formatVersion: 1, files: [{ path: 'toolchain.json', size: content.length, sha256: createHash('sha256').update(content).digest('hex') }] };
         for (const tool of ['teal']) {
@@ -268,7 +268,7 @@ async function verifierFixture(t) {
             await writeFile(file, 'fixture executable, never executed');
             await chmod(file, 0o755);
         }
-        const resource = Buffer.from(content);
+        const resource = Buffer.from(JSON.stringify({ fixture: content }));
         await writeFile(path.join(bundle, 'toolchain.json'), resource);
         const files = [];
         for (const file of await readdir(bundle)) {
@@ -316,7 +316,7 @@ for (const omit of ['teal', 'toolchain.json']) {
         assert.match(broken.stderr, /ENOENT/);
         assert.equal(await readFile(fixture.selection, 'utf8'), selected);
         assert.equal(await readFile(fixture.exported, 'utf8'), exported);
-        assert.equal(await readFile(path.join(selected, 'toolchain.json'), 'utf8'), 'original runtime');
+        assert.equal(await readFile(path.join(selected, 'toolchain.json'), 'utf8'), JSON.stringify({ fixture: 'original runtime' }));
         assert.deepEqual(await readdir(fixture.targetRoot), generations, 'failed candidates must be removed without deleting the old installation');
     });
 }
@@ -331,8 +331,8 @@ for (const name of ['teal-0.1.0', 'teal-0.2.0']) {
         assert.equal(next.status, 0, next.stderr);
         const selected = await readFile(fixture.selection, 'utf8');
         assert.notEqual(selected, previous, 'each verified archive must retain its own directory');
-        assert.equal(await readFile(path.join(selected, 'toolchain.json'), 'utf8'), 'updated runtime');
-        assert.equal(await readFile(path.join(previous, 'toolchain.json'), 'utf8'), 'original runtime');
+        assert.equal(await readFile(path.join(selected, 'toolchain.json'), 'utf8'), JSON.stringify({ fixture: 'updated runtime' }));
+        assert.equal(await readFile(path.join(previous, 'toolchain.json'), 'utf8'), JSON.stringify({ fixture: 'original runtime' }));
         assert.equal((await readFile(fixture.exported, 'utf8')).trim().split(/\r?\n/).at(-1), `TEAL_TOOLCHAIN_PATH=${selected}`);
     });
 }
@@ -356,9 +356,10 @@ test('the renamed language distribution covers physical tools and standard sourc
             ['manifest.json', ...entries.map(file => file.path)].map(name => `bundle/${name}`).join('\n');
         const cli = 'tealc' + suffix;
         for (const name of [cli, ...['teal-fmt', 'teal-lsp', 'teal-dap'].map(tool => tool + suffix),
-            'toolchain.json', 'LICENSE.txt', 'NOTICE.txt', 'runtime/config/config.toml',
+            'LICENSE.txt', 'NOTICE.txt', 'runtime/config/config.toml',
             ...['data', 'device', 'net', 'system'].map(name => `runtime/packages/${name}/package.toml`),
             'runtime/packages/data/src/lib.tl']) await add(name);
+        await add('toolchain.json', '{}');
         await save();
         assert.doesNotThrow(() => validateToolchainArchiveListing(listing(), target));
         assert.equal(await verifyToolchainDistribution(suite, target), await realpath(suite));
@@ -384,5 +385,43 @@ bundle/${filename}`, target), /Unexpected distribution/);
         }
         await writeFile(path.join(suite, cli), 'tampered');
         await assert.rejects(verifyToolchainDistribution(suite, target), /Distribution digest mismatch: tealc/);
+    }
+});
+
+test('multicall marker binds one physical tealc and cannot weaken manifest checks', async t => {
+    for (const target of ['win32-x64', 'linux-x64']) {
+        const root = await mkdtemp(path.join(tmpdir(), 'teal-verify-multicall-'));
+        t.after(() => rm(root, { recursive: true, force: true }));
+        const suffix = target.startsWith('win32-') ? '.exe' : '';
+        const files = new Map();
+        async function write(name, content) {
+            const file = path.join(root, name);
+            await mkdir(path.dirname(file), { recursive: true });
+            await writeFile(file, content, { mode: 0o755 });
+            files.set(name, {path: name, size: Buffer.byteLength(content), sha256: createHash('sha256').update(content).digest('hex')});
+        }
+        const marker = async (executableLayout) => {
+            await write('toolchain.json', JSON.stringify({ version: 2, executableLayout }));
+            await writeFile(path.join(root, 'manifest.json'), JSON.stringify({ formatVersion: 3, files: [...files.values()] }));
+        };
+        const listing = () => ['manifest.json', ...files.keys()].map(name => `bundle/${name}`).join('\n');
+        await write('tealc' + suffix, 'native executable');
+        for (const name of ['LICENSE.txt', 'NOTICE.txt', 'runtime/config/config.toml',
+            ...['data', 'device', 'net', 'system'].map(name => `runtime/packages/${name}/package.toml`)]) {
+            await write(name, name);
+        }
+        await marker('multicall-v1');
+        assert.doesNotThrow(() => validateToolchainArchiveListing(listing(), target));
+        assert.equal(await verifyToolchainDistribution(root, target), await realpath(root));
+        await marker('other-layout');
+        await assert.rejects(verifyToolchainDistribution(root, target), /Unsupported Teal executableLayout/);
+        await marker(undefined);
+        await assert.rejects(verifyToolchainDistribution(root, target), /physical Teal tools disagree/);
+        await marker('multicall-v1');
+        await writeFile(path.join(root, 'toolchain.json'), '{}');
+        await assert.rejects(verifyToolchainDistribution(root, target), /Distribution digest mismatch: toolchain.json/);
+        for (const tool of ['teal-fmt', 'teal-lsp', 'teal-dap']) await write(tool + suffix, 'old executable');
+        await marker('multicall-v1');
+        await assert.rejects(verifyToolchainDistribution(root, target), /physical Teal tools disagree/);
     }
 });

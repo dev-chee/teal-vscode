@@ -5,11 +5,12 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
 import { saveProgram } from '../src/documents';
-import { sameFilePath } from '../src/platform';
+import { executableName, sameFilePath } from '../src/platform';
 import { prepareDebugConfiguration } from '../src/debugOptions';
 
 const executionLoader = Module as unknown as { _load(request: string, parent: NodeModule | undefined, isMain?: boolean): unknown };
 const originalExecutionLoad = executionLoader._load;
+const mockToolchain = { command: '/toolchain/teal-dap', args: [] as string[], cli: '/toolchain/teal' };
 const launched: Array<{ name: string; resource: unknown }> = [];
 class DebugAdapterExecutableFixture {
     constructor(readonly command: string, readonly args: string[], readonly options: unknown) {}
@@ -17,9 +18,9 @@ class DebugAdapterExecutableFixture {
 executionLoader._load = (request, parent, isMain) => {
     if (request === 'vscode') return { DebugAdapterExecutable: DebugAdapterExecutableFixture };
     if (request === './environment' && parent?.filename.endsWith('execution.js')) {
-        return { executable: async (name: string, resource: unknown) => {
+        return { toolInvocation: async (name: string, resource: unknown) => {
             launched.push({ name, resource });
-            return '/toolchain/teal-dap';
+            return {...mockToolchain};
         }, requireExecution() {} };
     }
     return originalExecutionLoad.call(Module, request, parent, isMain);
@@ -39,6 +40,21 @@ test('debug adapter starts teal-dap directly', async () => {
     assert.equal(descriptor.command, '/toolchain/teal-dap');
     assert.deepEqual(descriptor.args, []);
     assert.deepEqual(descriptor.options, { cwd: '/workspace' });
+});
+
+test('multicall DAP passes a fixed mode to the selected CLI and retains fail-closed launch validation', async () => {
+    const cli = path.join('/verified', executableName('tealc'));
+    mockToolchain.command = mockToolchain.cli = cli;
+    mockToolchain.args = ['dap'];
+    const folder = { uri: { fsPath: '/workspace' } };
+    const adapter = new DebugAdapter({ guard: async <T>(action: () => Promise<T>) => action() } as import('../src/reporting').Reporter);
+    const session = { workspaceFolder: folder, configuration: { request: 'launch', program: '/workspace/main.tl' } };
+    const descriptor = await adapter.createDebugAdapterDescriptor(session as never) as unknown as DebugAdapterExecutableFixture;
+    assert.equal(descriptor.command, cli);
+    assert.deepEqual(descriptor.args, ['dap']);
+    await assert.rejects(adapter.createDebugAdapterDescriptor({ ...session,
+        configuration: { ...session.configuration, permissionFile: 'external' },
+    } as never), /permissionFile is not supported/);
 });
 
 test('launch saves the file document even when a Git revision with the same path comes first', async () => {

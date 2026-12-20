@@ -14,7 +14,7 @@ async function distribution(root, target = 'linux-x64') {
     await writeFile(executable, 'fixture executable', { mode: 0o755 });
     await chmod(executable, 0o755);
     const toolchain = path.join(directory, 'toolchain.json');
-    await writeFile(toolchain, 'fixture formats');
+    await writeFile(toolchain, '{}');
     const files = await Promise.all([executable, toolchain].map(async file => {
         const content = await readFile(file);
         return { path: path.basename(file), size: content.length, sha256: createHash('sha256').update(content).digest('hex') };
@@ -33,7 +33,7 @@ test('a verified target distribution is staged into the VSIX-visible directory a
         const destination = path.join(root, 'dist', 'toolchain');
         const cleanup = await stageBundledToolchain(source, 'linux-x64', destination);
         assert.equal(await readFile(path.join(destination, 'teal'), 'utf8'), 'fixture executable');
-        assert.equal(await readFile(path.join(source, 'toolchain.json'), 'utf8'), 'fixture formats');
+        assert.equal(await readFile(path.join(source, 'toolchain.json'), 'utf8'), '{}');
         const manifest = JSON.parse(await readFile(path.join(destination, 'manifest.json'), 'utf8'));
         assert.deepEqual(manifest.identity, { repository: 'dev-chee/teal-vscode', release: 'toolchain-v2.0.0', target: 'linux-x64' });
         await cleanup();

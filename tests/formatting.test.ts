@@ -11,6 +11,7 @@ import type { CancellationToken, TextDocument } from 'vscode';
 
 const loader = Module as unknown as { _load(request: string, parent: NodeModule | undefined, isMain?: boolean): unknown };
 const original = loader._load;
+let singleExecutable = false;
 loader._load = (name, parent, main) => {
     if (name === 'vscode') {
         return {
@@ -20,7 +21,8 @@ loader._load = (name, parent, main) => {
         };
     }
     if (name === './environment' && parent?.filename.endsWith('formatting.js')) {
-        return { isSupported: () => true, executable: async (tool: string) => tool };
+        return { isSupported: () => true, toolInvocation: async (tool: string) => singleExecutable
+            ? { command: 'tealc', args: ['fmt'], cli: 'tealc' } : { command: tool, args: [], cli: 'tealc' } };
     }
     return original.call(Module, name, parent, main);
 };
@@ -29,6 +31,7 @@ loader._load = original;
 
 for (const changed of [false, true]) {
     test(changed ? 'formatter discards an edit for a changed document' : 'formatter sends the unsaved buffer to teal-fmt', async t => {
+        singleExecutable = changed;
         const root = await mkdtemp(path.join(tmpdir(), 'teal-format-version-'));
         t.after(() => rm(root, { recursive: true, force: true }));
         const file = path.join(root, '未保存.tl');
@@ -43,8 +46,8 @@ for (const changed of [false, true]) {
         const token = { isCancellationRequested: false, onCancellationRequested: () => ({ dispose() {} }) } as unknown as CancellationToken;
         let sent: string | undefined;
         t.mock.method(childProcess, 'execFile', (command: string, args: readonly string[], _options: unknown, complete: (error: null, output: string) => void) => {
-            assert.equal(command, 'teal-fmt');
-            assert.deepEqual(args, ['--stdin-filepath', file]);
+            assert.equal(command, changed ? 'tealc' : 'teal-fmt');
+            assert.deepEqual(args, [...(changed ? ['fmt'] : []), '--stdin-filepath', file]);
             const stdin = Object.assign(new EventEmitter(), {
                 end(text: string) {
                     sent = text;

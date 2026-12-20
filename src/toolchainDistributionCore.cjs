@@ -5,6 +5,7 @@ const { createReadStream } = require('node:fs');
 const { createHash } = require('node:crypto');
 const path = require('node:path');
 const distribution = require('./toolchain-targets.json');
+const { MULTICALL_LAYOUT, readExecutableLayout } = require('./toolchainLayout.cjs');
 // 同一份完整性清单覆盖所有工具入口。
 const companionTools = ['teal-fmt', 'teal-lsp', 'teal-dap'];
 const languageReleaseFiles = ['LICENSE.txt', 'NOTICE.txt',
@@ -93,7 +94,10 @@ function allowedRuntimeFile(name) {
 function distributionLayout(suffix, contains) {
     const current = contains('tealc' + suffix);
     if (current && contains('teal' + suffix)) throw new Error('Ambiguous distribution CLI: found both tealc and teal.');
-    const executableFiles = [current ? 'tealc' : 'teal', ...companionTools].map(tool => tool + suffix);
+    const companions = companionTools.map(tool => tool + suffix);
+    // 归档预检只看物理路径；读取并校验清单后再按标记绑定这一形状。
+    const singleCli = current && !companions.some(contains);
+    const executableFiles = [(current ? 'tealc' : 'teal') + suffix, ...singleCli ? [] : companions];
     const requiredFiles = new Set([...executableFiles, 'toolchain.json']);
     if (current) for (const file of languageReleaseFiles) requiredFiles.add(file);
     const runtimeFile = current
@@ -102,7 +106,7 @@ function distributionLayout(suffix, contains) {
                 && !['target', 'node_modules', 'Cargo.toml', 'Cargo.lock'].includes(part))
             && languagePackageExtensions.has(path.posix.extname(name))
         : allowedRuntimeFile;
-    return { current, executableFiles, requiredFiles, runtimeFile };
+    return { current, singleCli, executableFiles, requiredFiles, runtimeFile };
 }
 
 /** 嵌套资源需要在解压前拒绝链接和特殊文件，防止后续条目通过链接写出暂存目录。 */
@@ -173,7 +177,7 @@ async function verifyToolchainDistribution(directory, target) {
     // 从实际目录选择布局；清单不能把未登记的 CLI 或另一个布局的文件藏起来。
     const actualRootNames = new Set((await readdir(root)).map(name => windows ? name.toLowerCase() : name));
     const suffix = windows ? '.exe' : '';
-    const { current, executableFiles, requiredFiles: allowed, runtimeFile } = distributionLayout(suffix,
+    const { current, singleCli, executableFiles, requiredFiles: allowed, runtimeFile } = distributionLayout(suffix,
         name => actualRootNames.has(name));
     if (current && manifest.formatVersion !== 3) throw new Error('Invalid Teal Language distribution manifest version.');
     for (const tool of executableFiles) {
@@ -250,6 +254,9 @@ async function verifyToolchainDistribution(directory, target) {
             throw new Error(`Distribution digest mismatch: ${file.path}`);
         }
     });
+    if (singleCli !== ((await readExecutableLayout(root)) === MULTICALL_LAYOUT)) {
+        throw new Error('The executableLayout and physical Teal tools disagree.');
+    }
     return root;
 }
 

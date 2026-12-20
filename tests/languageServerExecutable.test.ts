@@ -112,3 +112,23 @@ test('Windows disposal tolerates an in-flight temporary directory creation failu
         assert.doesNotReject(cleanup),
     ]);
 });
+
+test('Windows stages the actual multicall image under the tealc name and preserves resources', async t => {
+    const root = await mkdtemp(path.join(tmpdir(), 'teal-vscode-lsp-multicall-'));
+    t.after(async () => {
+        await disposeLanguageServerExecutables();
+        await rm(root, { recursive: true, force: true });
+    });
+    const source = path.join(root, 'tealc.exe');
+    await writeFile(source, 'multicall image');
+    await mkdir(path.join(root, 'runtime'));
+    const staged = await stageLanguageServerExecutable(source, 'win32');
+    assert.equal(path.basename(staged), 'tealc.exe');
+    assert.notEqual(path.dirname(staged), root);
+    assert.equal(await readFile(staged, 'utf8'), 'multicall image');
+    assert.deepEqual(await languageServerEnvironment(source, 'win32', {}), {
+        TEAL_RUNTIME_DIR: path.join(root, 'runtime'),
+    });
+    await releaseLanguageServerExecutable(staged);
+    await assert.rejects(readFile(staged), { code: 'ENOENT' });
+});

@@ -9,8 +9,9 @@ import test from 'node:test';
 import { runArguments } from '../src/configuration';
 import { prepareDebugConfiguration } from '../src/debugOptions';
 import { LanguageSessions, type LanguageGroup } from '../src/languageSessions';
-import { executableName } from '../src/platform';
-import { isLanguageCli, resolveToolchain, toolNames } from '../src/toolchain';
+import { isLanguageCli, resolveToolchain, toolchainInvocation } from '../src/toolchain';
+import { languageServerEnvironment, releaseLanguageServerExecutable, stageLanguageServerExecutable } from '../src/languageServerExecutable';
+import { launchLanguageServer } from '../src/languageServerProcess';
 import { ProtocolPeer } from './helpers/protocolPeer';
 
 const toolchain = process.env.TEAL_TOOLCHAIN_PATH;
@@ -21,7 +22,7 @@ test('CLI receives generated run arguments, Unicode arguments and synchronous te
     const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-cli-integration-')));
     try {
         const resolved = await resolveToolchain(toolchain);
-        assert.deepEqual(Object.keys(resolved.tools).sort(), [...toolNames].sort());
+        assert.ok(resolved.tools.teal);
         const teal = resolved.tools.teal;
         assert.ok(teal);
         const program = path.join(root, '中文 with spaces.tl');
@@ -51,12 +52,13 @@ test('session coordination refreshes a real parent LSP after saving a nested dep
     const lib = document(path.join(root, 'src/child/lib.tl'));
     await writeFile(main.path, 'mod child { pub mod lib; }\nuse package::child::lib;\nfn main() -> i32 { let value: i32 = lib::value(); print(value); return 0; }\n');
     await writeFile(lib.path, 'pub fn value() -> i32 { return 1; }\n');
+    const launch = toolchainInvocation(await resolveToolchain(toolchain), 'teal-lsp');
     const groups = [{ key: 'parent', root, documents: [main] }, { key: 'child', root: path.dirname(lib.path), documents: [lib] }];
     const sessions = new LanguageSessions({
         groups: () => groups,
         report: (error) => errors.push(error),
         start: async (group) => {
-            const peer = new ProtocolPeer(path.join(toolchain, executableName('teal-lsp')), group.root, []);
+            const peer = new ProtocolPeer(launch.command, group.root, launch.args);
             peers.push({ group, peer });
             try {
                 await peer.request('initialize', { rootUri: pathToFileURL(group.root).toString(), capabilities: {}, initializationOptions: { entryFiles: [] } });
@@ -88,7 +90,8 @@ test('session coordination refreshes a real parent LSP after saving a nested dep
 test('normalized launch options reach real DAP and support stop, stack trace and continue', async () => {
     const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-dap-integration-')));
     const env = { ...process.env, TEAL_HOME: path.join(root, 'home') };
-    const peer = new ProtocolPeer(path.join(toolchain, executableName('teal-dap')), root, [], env);
+    const launch = toolchainInvocation(await resolveToolchain(toolchain), 'teal-dap');
+    const peer = new ProtocolPeer(launch.command, root, launch.args, env);
     let child: ChildProcess | undefined;
     try {
         const program = path.join(root, 'main.tl');
@@ -122,6 +125,47 @@ test('normalized launch options reach real DAP and support stop, stack trace and
     } finally {
         await peer.dispose();
         if (child && child.exitCode === null && child.signalCode === null) { const exited = once(child, 'exit'); child.kill('SIGKILL'); await exited; }
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test('the selected formatter executable and mode format stdin', async () => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-fmt-integration-')));
+    try {
+        const format = toolchainInvocation(await resolveToolchain(toolchain), 'teal-fmt');
+        const result = spawnSync(format.command, [...format.args, '--stdin-filepath', path.join(root, 'source.tl')], {
+            cwd: root, input: 'fn main()->i32{return 0;}', encoding: 'utf8', timeout: 20_000,
+        });
+        assert.ifError(result.error);
+        assert.equal(result.status, 0, result.stderr);
+        assert.match(result.stdout, /fn main\(\) -> i32/);
+    } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('Windows staged multicall server speaks LSP directly', { skip: process.platform !== 'win32' }, async t => {
+    const invocation = toolchainInvocation(await resolveToolchain(toolchain), 'teal-lsp');
+    if (invocation.args[0] !== 'lsp') { t.skip('legacy toolchain has no multicall entry'); return; }
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-staged-lsp-integration-')));
+    let staged: string | undefined;
+    let peer: ProtocolPeer | undefined;
+    try {
+        staged = await stageLanguageServerExecutable(invocation.command);
+        assert.equal(path.basename(staged), 'tealc.exe');
+        peer = new ProtocolPeer(staged, root, invocation.args, await languageServerEnvironment(invocation.command));
+        const response = await peer.request('initialize', { rootUri: pathToFileURL(root).toString(), capabilities: {} });
+        assert.ok('result' in response && response.result);
+        await peer.dispose();
+        peer = undefined;
+        const server = launchLanguageServer(staged, root, await languageServerEnvironment(invocation.command),
+            () => {}, invocation.args);
+        await server.ready;
+        assert.equal(await server.stop(false), true, 'forced shutdown must terminate the actual staged process');
+        await releaseLanguageServerExecutable(staged);
+        await assert.rejects(access(staged), { code: 'ENOENT' });
+        staged = undefined;
+    } finally {
+        await peer?.dispose();
+        if (staged) await releaseLanguageServerExecutable(staged);
         await rm(root, { recursive: true, force: true });
     }
 });

@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
-import { isCompleteToolchain, resolveToolchain, resolveToolchainWithFallbacks, type ToolName } from './toolchain';
-import { executableName, supportsExecution } from './platform';
+import { isCompleteToolchain, resolveToolchain, resolveToolchainWithFallbacks, toolchainInvocation, type ToolInvocation, type ToolName } from './toolchain';
+import { supportsExecution } from './platform';
 import type { BundledToolchain } from './bundledToolchain';
 
 export function isSupported(): boolean {
@@ -30,7 +30,7 @@ function toolchainSettings(resource?: vscode.Uri): { path: string; release: stri
     return { path: config.get<string>('toolchain.path', ''), release: !release || release.toLowerCase() === 'latest' ? 'latest' : release };
 }
 
-export async function executable(name: ToolName, resource?: vscode.Uri): Promise<string> {
+export async function toolInvocation(name: ToolName, resource?: vscode.Uri): Promise<ToolInvocation> {
     for (;;) {
         requireExecution();
         const settings = toolchainSettings(resource);
@@ -69,13 +69,16 @@ export async function executable(name: ToolName, resource?: vscode.Uri): Promise
             requireExecution();
             if (changed()) continue;
             if (!toolchain) throw new Error('No Teal toolchain found.');
-            const result = toolchain.tools[name];
-            if (!result) throw new Error(`${executableName(name)} is missing from ${toolchain.directory}. Configure a toolchain containing this tool.`);
-            return result;
+            return toolchainInvocation(toolchain, name);
         } catch (error) {
             requireExecution();
             if (changed()) continue;
             throw error;
         }
     }
+}
+
+/** 仅需要主入口路径的调用方可沿用这一接口。其他角色应读取完整命令及参数。 */
+export async function executable(name: 'teal', resource?: vscode.Uri): Promise<string> {
+    return (await toolInvocation(name, resource)).command;
 }

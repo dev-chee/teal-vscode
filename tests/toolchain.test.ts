@@ -3,7 +3,7 @@ import { chmod, mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
-import { resolveToolchain, resolveToolchainWithFallbacks, toolNames } from '../src/toolchain';
+import { resolveToolchain, resolveToolchainWithFallbacks, toolchainInvocation, toolNames } from '../src/toolchain';
 import { executableName } from '../src/platform';
 
 async function fixture(name: string): Promise<string> {
@@ -123,4 +123,32 @@ test('explicit, PATH and verified fallback directories resolve a renamed CLI wit
     assert.equal((await resolveToolchain(modern)).tools.teal, currentCli);
     await rm(currentCli);
     assert.equal((await resolveToolchain(modern)).tools.teal, path.join(modern, executableName('teal')));
+});
+
+test('a marked source install resolves all roles to one tealc without probing other directories', async t => {
+    const root = await fixture('multicall');
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const directory = path.join(root, 'bin');
+    const foreign = path.join(root, 'resources');
+    await tools(directory, ['tealc']);
+    await tools(foreign, toolNames);
+    const marker = path.join(directory, 'toolchain.json');
+    const setMarker = (layout: unknown) => writeFile(marker, JSON.stringify({ version: 2, executableLayout: layout }));
+    await assert.rejects(resolveToolchain(directory), /does not contain all four/);
+    for (const invalid of ['future-layout', null, false]) {
+        await setMarker(invalid);
+        await assert.rejects(resolveToolchain(directory, foreign), /Unsupported Teal executableLayout/);
+    }
+    await setMarker('multicall-v1');
+    const expected = path.join(directory, executableName('tealc'));
+    const toolchain = await resolveToolchain('', [directory, foreign].join(path.delimiter));
+    assert.equal(toolchain.directory, directory);
+    for (const [role, args] of [
+        ['teal', []], ['teal-fmt', ['fmt']], ['teal-lsp', ['lsp']], ['teal-dap', ['dap']],
+    ] as const) {
+        assert.deepEqual(toolchainInvocation(toolchain, role), { command: expected, args, cli: expected });
+    }
+    await rm(expected);
+    await tools(directory, ['teal']);
+    await assert.rejects(resolveToolchain(directory, foreign), /marked multicall tealc/);
 });

@@ -27,7 +27,7 @@ async function archive(root: string, name: string, defect?: Defect) {
         await writeFile(file, defect === 'empty-tool' && tool === 'teal' ? '' : 'fixture executable');
         await chmod(file, defect === 'non-executable' && tool === 'teal' ? 0o600 : 0o755);
     }
-    const content = Buffer.from(`metadata ${name}`);
+    const content = Buffer.from(JSON.stringify({ fixture: `metadata ${name}` }));
     await writeFile(path.join(bundle, 'toolchain.json'), content);
     const manifest = { formatVersion: defect === 'bad-manifest' ? 99 : 1, files: [{
         path: defect === 'unsafe-path' ? '../outside.txt' : 'toolchain.json', size: content.length,
@@ -95,7 +95,7 @@ test('real installer selects the complete release and reuses its verified resour
         });
         const installed = await installManagedToolchain(ctx, 'latest', nativeTarget);
         assert.equal(installed.release, 'toolchain-v1.0.0');
-        assert.equal(await readFile(path.join(installed.directory, 'toolchain.json'), 'utf8'), 'metadata complete-v1');
+        assert.equal(await readFile(path.join(installed.directory, 'toolchain.json'), 'utf8'), JSON.stringify({ fixture: 'metadata complete-v1' }));
         assert.match(await readFile(path.join(installed.directory, 'runtime/docs/index.html'), 'utf8'), /Teal manual/);
         assert.equal(await readFile(path.join(installed.directory, 'runtime/config/config.toml'), 'utf8'), '');
         assert.equal(await loadManagedToolchain(ctx), installed.directory);
@@ -123,7 +123,7 @@ test('real installer rejects invalid distributions without changing the previous
             await assert.rejects(installManagedToolchain(ctx, 'latest', nativeTarget), defect);
             assert.equal(await readFile(statePath(ctx), 'utf8'), before, defect);
             assert.equal(await loadManagedToolchain(ctx), installed.directory, defect);
-            assert.equal(await readFile(path.join(installed.directory, 'toolchain.json'), 'utf8'), 'metadata valid-v1');
+            assert.equal(await readFile(path.join(installed.directory, 'toolchain.json'), 'utf8'), JSON.stringify({ fixture: 'metadata valid-v1' }));
             assert.deepEqual((await readdir(path.dirname(statePath(ctx)))).sort(), ['current.json', 'installations']);
         }
     } finally { await rm(root, { recursive: true, force: true }); }
@@ -195,14 +195,14 @@ test('real installer preserves the old selection on commit I/O failures and can 
                 await assert.rejects(installManagedToolchain(ctx, 'latest', nativeTarget), error => error === failure);
                 assert.equal(await readFile(statePath(ctx), 'utf8'), before);
                 assert.equal(await loadManagedToolchain(ctx), installed.directory);
-                assert.equal(await readFile(path.join(installed.directory, 'toolchain.json'), 'utf8'), 'metadata v1');
+                assert.equal(await readFile(path.join(installed.directory, 'toolchain.json'), 'utf8'), JSON.stringify({ fixture: 'metadata v1' }));
                 assert.ok(!(await readdir(path.dirname(statePath(ctx)))).some(name => name.startsWith('.staging-')));
             });
         }
         const recovered = await installManagedToolchain(ctx, 'latest', nativeTarget);
         assert.equal(recovered.release, 'toolchain-v2.0.0');
         assert.equal(await loadManagedToolchain(ctx), recovered.directory);
-        assert.equal(await readFile(path.join(installed.directory, 'toolchain.json'), 'utf8'), 'metadata v1');
+        assert.equal(await readFile(path.join(installed.directory, 'toolchain.json'), 'utf8'), JSON.stringify({ fixture: 'metadata v1' }));
     } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -228,7 +228,7 @@ test('same-tag repair does not delete the previous generation when publishing fa
         const repaired = await installManagedToolchain(ctx, 'latest', nativeTarget);
         assert.notEqual(repaired.directory, installed.directory);
         assert.equal(await loadManagedToolchain(ctx), repaired.directory);
-        assert.equal(await readFile(path.join(repaired.directory, 'toolchain.json'), 'utf8'), 'metadata v1');
+        assert.equal(await readFile(path.join(repaired.directory, 'toolchain.json'), 'utf8'), JSON.stringify({ fixture: 'metadata v1' }));
     } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -307,7 +307,7 @@ test('an unconfirmed publication keeps the selected data and remains recoverable
         readFault.mock.restore();
         const selected = JSON.parse(await readFile(statePath(ctx), 'utf8'));
         assert.equal(await loadManagedToolchain(ctx), selected.directory);
-        assert.equal(await readFile(path.join(selected.directory, 'toolchain.json'), 'utf8'), 'metadata v1');
+        assert.equal(await readFile(path.join(selected.directory, 'toolchain.json'), 'utf8'), JSON.stringify({ fixture: 'metadata v1' }));
     } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -347,7 +347,7 @@ test('concurrent installations cannot roll back a different successful generatio
         assert.equal(successes.length, 1);
         assert.equal(metadataReads, 2, "the lock serializes metadata and publication across installers");
         assert.equal(await loadManagedToolchain(ctx), successes[0].value.directory);
-        assert.equal(await readFile(path.join(previous.directory, 'toolchain.json'), 'utf8'), 'metadata v1');
+        assert.equal(await readFile(path.join(previous.directory, 'toolchain.json'), 'utf8'), JSON.stringify({ fixture: 'metadata v1' }));
     } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -546,7 +546,7 @@ test('independent windows retain a fixed legacy cache after another window updat
             assert.equal(await loadManagedToolchain(reopenedWindow, 'latest', [alternateDrive]), pinned.directory);
         }
         assert.equal(network, before, 'offline cache selection must never fetch');
-        assert.equal(await readFile(path.join(pinned.directory, 'toolchain.json'), 'utf8'), 'metadata v1');
+        assert.equal(await readFile(path.join(pinned.directory, 'toolchain.json'), 'utf8'), JSON.stringify({ fixture: 'metadata v1' }));
     } finally { await rm(root, { recursive: true, force: true }); }
 });
 
