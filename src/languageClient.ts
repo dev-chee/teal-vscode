@@ -1,17 +1,20 @@
 import * as path from 'node:path';
+import { stat } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import * as vscode from 'vscode';
 import { CancellationToken, CloseAction, ErrorAction, LanguageClient, State, type LanguageClientOptions } from 'vscode-languageclient/node';
 import { stringArray } from './configuration';
 import { isLocalTealDocument } from './documents';
 import { toolInvocation, isSupported } from './environment';
-import { LanguagePaths, resolveDocumentPaths, type ResolvedDocumentPaths } from './languagePaths';
+import { LanguagePaths, resolveDocumentPaths, sameFormattingPath, type ResolvedDocumentPaths } from './languagePaths';
 import { LanguageDiagnostics } from './languageDiagnostics';
 import { isWithinRoot } from './platform';
 import { LanguageSessions, type LanguageGroup, type LanguageSession } from './languageSessions';
 import { languageServerEnvironment, releaseLanguageServerExecutable, stageLanguageServerExecutable } from './languageServerExecutable';
 import { launchLanguageServer } from './languageServerProcess';
 import type { Reporter } from './reporting';
+import type { ToolInvocation } from './toolchain';
+import type { PersistentFormatter } from './formatting';
 
 interface Group extends LanguageGroup {
     folder: vscode.WorkspaceFolder;
@@ -32,6 +35,7 @@ export class LanguageClients {
     private readonly subscriptions: vscode.Disposable[];
     private readonly diagnostics = new Set<LanguageDiagnostics<vscode.Uri, vscode.Diagnostic>>();
     private readonly paths = new Map<string, LanguagePaths>();
+    private readonly formatters = new Map<string, PersistentFormatter>();
 
     constructor(private readonly reporter: Reporter) {
         this.sessions = new LanguageSessions({ groups: () => this.groups(), start: (group) => this.start(group), report: (error) => reporter.report(error), changed: () => { for (const diagnostics of this.diagnostics) diagnostics.refresh(); } });
@@ -100,6 +104,7 @@ export class LanguageClients {
         const config = vscode.workspace.getConfiguration('teal', group.folder.uri);
         const entryFiles = stringArray(config.get('lsp.entryFiles', []), 'teal.lsp.entryFiles').map((file) => path.resolve(group.root, file));
         const { command: sourceCommand, args } = await toolInvocation('teal-lsp', group.folder.uri);
+        const sourceIdentity = await stat(sourceCommand);
         const command = await stageLanguageServerExecutable(sourceCommand);
         const diagnostics = new LanguageDiagnostics<vscode.Uri, vscode.Diagnostic>(group.key, file => this.sessions.owner(file));
         let clientPaths: LanguagePaths | undefined;
@@ -110,6 +115,7 @@ export class LanguageClients {
         const subscriptions: vscode.Disposable[] = [];
         const dispose = async () => {
             stopping = true;
+            this.formatters.delete(group.key);
             this.diagnostics.delete(diagnostics);
             diagnostics.dispose();
             if (clientPaths && this.paths.get(group.key) === clientPaths) this.paths.delete(group.key);
@@ -141,6 +147,7 @@ export class LanguageClients {
         // 复制后的环境、客户端和监听器初始化也可能失败，统一纳入清理范围。
         try {
             const environment = await languageServerEnvironment(sourceCommand);
+            const configEnvironment = [process.env.TEAL_HOME, process.env.TEAL_RUNTIME_DIR, process.env.HOME, process.env.USERPROFILE];
             // 跨工作区结果也优先复用已打开的缓冲区；本会话文档优先于其他别名。
             const paths = await LanguagePaths.create(group.root, [
                 ...group.documents,
@@ -240,12 +247,59 @@ export class LanguageClients {
             this.reporter.output.appendLine(`[LSP] Starting ${command} in ${group.root}`);
             await active.start();
             started = true;
+            const formatCapability = (active.initializeResult?.capabilities.experimental as {
+                tealDocumentFormatting?: { version?: number; method?: string };
+            } | undefined)?.tealDocumentFormatting;
+            if (formatCapability?.version === 1 && formatCapability.method === 'teal/formatDocument') {
+                this.formatters.set(group.key, async (document, invocation, token) => {
+                    // Only the same selected multicall executable, scope and canonical source
+                    // may reuse the persistent formatter. Prefer CLI on path aliases or upgrade.
+                    const expectedRoot = vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath ?? path.dirname(document.uri.fsPath);
+                    if (stopping || active.state !== State.Running
+                        || !sameFormattingPath(group.root, expectedRoot)
+                        || [process.env.TEAL_HOME, process.env.TEAL_RUNTIME_DIR, process.env.HOME, process.env.USERPROFILE]
+                            .some((value, index) => value !== configEnvironment[index])
+                        || !sameFormattingPath(invocation.command, sourceCommand) || invocation.args.join(' ') !== 'fmt'
+                        || !sameFormattingPath(paths.toCanonical(document.uri.fsPath), document.uri.fsPath)
+                        || vscode.workspace.textDocuments.some(other => other !== document && isLocalTealDocument(other)
+                            && sameFormattingPath(paths.toCanonical(other.uri.fsPath), document.uri.fsPath))
+                        || vscode.languages.match(options.documentSelector!, document) === 0) return undefined;
+                    const identity = await stat(sourceCommand).catch(() => undefined);
+                    if (!identity || identity.size !== sourceIdentity.size || identity.mtimeMs !== sourceIdentity.mtimeMs
+                        || identity.ctimeMs !== sourceIdentity.ctimeMs || identity.ino !== sourceIdentity.ino || identity.dev !== sourceIdentity.dev) return undefined;
+                    const version = document.version;
+                    try {
+                        const edits = await active.sendRequest<{ range: { start: { line: number; character: number }; end: { line: number; character: number } }; newText: string }[] | null>(
+                            'teal/formatDocument', {
+                                textDocument: { ...active.code2ProtocolConverter.asTextDocumentIdentifier(document), version },
+                                options: { tabSize: 4, insertSpaces: true },
+                            }, token);
+                        if (document.isClosed || document.version !== version || token.isCancellationRequested) return undefined;
+                        if (edits === null) return undefined;
+                        if (edits.length === 0) return document.getText();
+                        const edit = edits[0];
+                        const end = document.positionAt(document.getText().length);
+                        if (edits.length !== 1 || edit.range.start.line !== 0 || edit.range.start.character !== 0
+                            || edit.range.end.line !== end.line || edit.range.end.character !== end.character) return undefined;
+                        return edit.newText;
+                    } catch {
+                        // Old/disconnected/mismatched servers or native format errors retain
+                        // the existing CLI path, including its diagnostics.
+                        return undefined;
+                    }
+                });
+            }
             return session;
         } catch (error) {
             try { await dispose(); }
             catch (cleanup) { throw new AggregateError([error, cleanup], `Language server startup failed: ${String(error)}; cleanup also failed.`, { cause: cleanup }); }
             throw error;
         }
+    }
+
+    async formatDocument(document: vscode.TextDocument, invocation: ToolInvocation, token: vscode.CancellationToken): Promise<string | undefined> {
+        const owner = this.sessions.owner(document.uri.fsPath);
+        return owner === undefined ? undefined : this.formatters.get(owner)?.(document, invocation, token);
     }
 
     refresh(force = false): Promise<void> { return this.sessions.refresh(force); }

@@ -1,3 +1,4 @@
+import { sameFormattingPath } from '../src/languagePaths';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -110,4 +111,12 @@ test('incremental open and close maintain preferred linked document paths', asyn
     paths.closeDocument(opened);
     paths.closeDocument(canonical);
     assert.equal(paths.toEditor(canonical), canonical);
+});
+
+
+test('formatting only normalizes the Windows drive letter, not aliases', () => {
+    assert.equal(sameFormattingPath('C:/work/main.tl', 'c:/work/main.tl', 'win32'), true);
+    assert.equal(sameFormattingPath('C:/work/main.tl', 'c:/Work/main.tl', 'win32'), false);
+    assert.equal(sameFormattingPath('C:/work/main.tl', 'c:/alias/main.tl', 'win32'), false);
+    assert.equal(sameFormattingPath('C:/work/main.tl', 'c:/work/main.tl', 'linux'), false);
 });

@@ -34,11 +34,15 @@ test('Windows preserves a packaged runtime directory for the staged server', asy
     try {
         const source = path.join(root, 'teal.exe');
         await writeFile(source, 'fixture');
+        assert.deepEqual(await languageServerEnvironment(source, 'win32', {}), {
+            TEAL_RUNTIME_DIR: path.join(root, 'runtime'),
+        });
         await mkdir(path.join(root, 'runtime'));
         assert.deepEqual(await languageServerEnvironment(source, 'win32', {}), {
             TEAL_RUNTIME_DIR: path.join(root, 'runtime'),
         });
         assert.equal(await languageServerEnvironment(source, 'win32', { TEAL_RUNTIME_DIR: 'custom' }), undefined);
+        assert.equal(await languageServerEnvironment(source, 'win32', { TEAL_RUNTIME_DIR: '' }), undefined);
     } finally {
         await disposeLanguageServerExecutables();
         await rm(root, { recursive: true, force: true });

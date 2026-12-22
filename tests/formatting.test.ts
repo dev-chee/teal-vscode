@@ -57,7 +57,7 @@ for (const changed of [false, true]) {
             });
             return { stdin };
         });
-        const edits = await provideFormattingEdits(document as unknown as TextDocument, token);
+        const edits = await provideFormattingEdits(document as unknown as TextDocument, token, async () => undefined);
         assert.equal(sent, source);
         assert.equal(edits.length, changed ? 0 : 1);
         if (!changed) {
@@ -67,3 +67,28 @@ for (const changed of [false, true]) {
         }
     });
 }
+
+
+test('formatter keeps a single provider and uses persistent edits only for the captured version', async t => {
+    const root = await mkdtemp(path.join(tmpdir(), 'teal-format-persistent-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const source = 'fn main()->i32{return 0;}';
+    const formatted = 'fn main() -> i32 {\n    return 0;\n}\n';
+    const document = {
+        isClosed: false, languageId: 'teal', version: 1,
+        uri: { scheme: 'file', fsPath: path.join(root, 'main.tl') },
+        getText: () => source,
+        positionAt: (position: number) => position,
+    };
+    const token = { isCancellationRequested: false, onCancellationRequested: () => ({ dispose() {} }) } as unknown as CancellationToken;
+    const doc = document as unknown as TextDocument;
+    t.mock.method(childProcess, 'execFile', () => { throw new Error('Native CLI should not run'); });
+    assert.equal((await provideFormattingEdits(doc, token, async () => formatted))[0].newText, formatted);
+    assert.deepEqual(await provideFormattingEdits(doc, token, async () => source), []);
+    assert.deepEqual(await provideFormattingEdits(doc, token, async () => { document.version++; return formatted; }), []);
+    const cancelled = { ...token, isCancellationRequested: false };
+    assert.deepEqual(await provideFormattingEdits(doc, cancelled, async () => {
+        cancelled.isCancellationRequested = true;
+        return formatted;
+    }), []);
+});

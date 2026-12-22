@@ -4,10 +4,13 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { isLocalTealDocument } from './documents';
 import { toolInvocation, isSupported } from './environment';
+import type { ToolInvocation } from './toolchain';
 import { whitespaceEdits } from './formattingEdits';
 
 /** 向当前工作区的格式化器发送内存正文，仅应用仍对应当前版本的完整编辑。 */
-export async function provideFormattingEdits(document: vscode.TextDocument, token: vscode.CancellationToken): Promise<vscode.TextEdit[]> {
+export type PersistentFormatter = (document: vscode.TextDocument, invocation: ToolInvocation, token: vscode.CancellationToken) => Promise<string | undefined>;
+
+export async function provideFormattingEdits(document: vscode.TextDocument, token: vscode.CancellationToken, persistent?: PersistentFormatter): Promise<vscode.TextEdit[]> {
     if (!isSupported() || !vscode.workspace.isTrusted || !isLocalTealDocument(document) || token.isCancellationRequested) return [];
     const version = document.version;
     const source = document.getText();
@@ -16,13 +19,16 @@ export async function provideFormattingEdits(document: vscode.TextDocument, toke
         throw error;
     });
     if (metadata && (metadata.mode & 0o222) === 0) return [];
-    const { command, args } = await toolInvocation('teal-fmt', document.uri);
+    const invocation = await toolInvocation('teal-fmt', document.uri);
+    const { command, args } = invocation;
     if (document.isClosed || document.version !== version || token.isCancellationRequested) return [];
 
     const cancellation = new AbortController();
     const subscription = token.onCancellationRequested(() => cancellation.abort());
     try {
-        const formatted = await new Promise<string>((resolve, reject) => {
+        const persistentResult = await persistent?.(document, invocation, token);
+        if (document.isClosed || document.version !== version || token.isCancellationRequested) return [];
+        const formatted = persistentResult ?? await new Promise<string>((resolve, reject) => {
             const file = document.uri.fsPath;
             const cwd = vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath ?? path.dirname(file);
             const child = execFile(command, [...args, '--stdin-filepath', file], {

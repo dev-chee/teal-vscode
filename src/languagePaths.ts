@@ -3,6 +3,14 @@ import { realpathSync } from 'node:fs';
 import * as path from 'node:path';
 import { isWithinRoot } from './platform';
 
+/** The editor's Windows URI conversion lowercases the drive letter; do not
+ * treat otherwise different spellings (including directory aliases) as equal. */
+export function sameFormattingPath(left: string, right: string, platform: NodeJS.Platform = process.platform): boolean {
+    const drive = (file: string) => platform === 'win32'
+        ? file.replace(/^[A-Z]:/, value => value.toLowerCase()) : file;
+    return drive(left) === drive(right);
+}
+
 function key(file: string): string {
     const normalized = path.normalize(file);
     return process.platform === 'win32' ? normalized.toLowerCase() : normalized;

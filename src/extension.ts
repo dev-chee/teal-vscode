@@ -36,7 +36,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     context.subscriptions.push(
         output,
         vscode.languages.registerDocumentFormattingEditProvider({ language: 'teal', scheme: 'file' }, {
-            provideDocumentFormattingEdits: (document, _options, token) => reporter.guard(async () => provideFormattingEdits(document, token)),
+            provideDocumentFormattingEdits: (document, _options, token) => reporter.guard(async () => provideFormattingEdits(document, token, (doc, invocation, cancellation) => managed.formatDocument(doc, invocation, cancellation))),
         }),
         vscode.workspace.onDidOpenTextDocument(document => {
             if (isLocalTealDocument(document)) void updater.documentsChanged().catch(error => output.appendLine(`[Toolchain activation] ${String(error)}`));

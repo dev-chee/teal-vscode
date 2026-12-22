@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, rm, rmdir, stat } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm, rmdir } from 'node:fs/promises';
 import * as path from 'node:path';
 import { tmpdir } from 'node:os';
 import { packagePathOverrides } from './toolchainRuntime';
@@ -42,8 +42,9 @@ export async function languageServerEnvironment(
 ): Promise<NodeJS.ProcessEnv | undefined> {
     const packages = await packagePathOverrides(source, environment);
     const runtime = path.join(path.dirname(source), 'runtime');
-    const stagedRuntime = platform === 'win32' && !environment.TEAL_RUNTIME_DIR
-        && (await stat(runtime).catch(() => undefined))?.isDirectory();
+    // Always retain the original runtime configuration root, even if
+    // it does not exist at startup and is created while the LSP is running.
+    const stagedRuntime = platform === 'win32' && environment.TEAL_RUNTIME_DIR === undefined;
     return packages || stagedRuntime ? { ...environment, ...packages, ...(stagedRuntime ? { TEAL_RUNTIME_DIR: runtime } : {}) } : undefined;
 }
 
