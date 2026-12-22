@@ -1,18 +1,19 @@
 # Teal for VSCode
 
-[![VS Code Marketplace](https://vsmarketplacebadges.dev/version/dev-chee.teal-vscode.svg)](https://gitlab-ee.funplus.io/public-platform/teal-ai/teal-vscode/-/releases/permalink/latest)
+[![VS Code Marketplace](https://vsmarketplacebadges.dev/version/dev-chee.teal-vscode.svg)](https://marketplace.visualstudio.com/items?itemName=dev-chee.teal-vscode)
 
-为 Teal 提供本地语言服务、终端运行和源码调试。面向 **Windows、Linux、macOS 的 9 个桌面目标，VS Code 1.91 或更新版本**。本地、WSL、Remote SSH、Dev Containers 与 Codespaces 的 Node.js 工作区宿主使用该宿主对应的原生工具链。
+为 Teal 提供本地语言服务、终端运行和源码调试，支持 **VS Code 1.91 或更新版本**。CNB 发布面向 Windows x64／ARM64、Linux glibc 与 Alpine musl 的 x64／ARM64，以及 macOS Apple Silicon。Linux ARMv7 和 Intel macOS 使用历史版本或本地工具链。WSL、Remote SSH、Dev Containers 和 Codespaces 使用远程宿主对应的工具链。
 
 ## 安装与工具链
 
 可从 VS Code Marketplace 安装 [Teal Language for VS Code](https://marketplace.visualstudio.com/items?itemName=dev-chee.teal-vscode)。
-手动安装时，从 [GitLab Release](https://gitlab-ee.funplus.io/public-platform/teal-ai/teal-vscode/-/releases/permalink/latest)
-下载适合当前扩展宿主的 VSIX，在 VS Code 中执行“扩展：从 VSIX 安装”，然后打开 `.tl` 文件。
+手动安装时，从 [CNB 构建提交附件](https://cnb.cool/teal-si/teal-vscode)下载并解开已验证的制品归档，
+选择适合当前扩展宿主的 VSIX，在 VS Code 中执行“扩展：从 VSIX 安装”。历史 VSIX 仍可在
+[GitLab Release](https://gitlab-ee.funplus.io/public-platform/teal-ai/teal-vscode/-/releases/permalink/latest) 中找到。
 
-`pnpm run package:all` 生成全部 9 个平台的 VSIX；`pnpm run package --target darwin-arm64` 生成单个平台包。`pnpm run package` 仍生成通用包，`pnpm run package:windows` 生成 Windows x64 包。普通开发打包不嵌入工具链。同一版本的九个 VSIX 内置发布计划固定的 Teal 工具链。
+`pnpm run package` 生成不内置工具链的通用开发包；用 `pnpm run package --target darwin-arm64` 可生成单个平台开发包。正式七平台打包见 [CNB 发布说明](PUBLISHING.md#cnb-发布)。
 
-受信任工作区会在没有本地完整工具链时自动安装托管工具链；也可以先在 Teal 源码仓库构建：
+受信任工作区优先使用本地工具链，或者按下文选择 CNB 包内工具链与旧版托管工具链。也可以先在 Teal 源码仓库构建：
 
 ```powershell
 .\install.ps1 -Prefix 'D:\tools\teal-lang'
@@ -32,7 +33,10 @@
 
 配置为空时，按 PATH 顺序寻找第一个完整工具链目录，不跨目录拼接版本。显式目录无效时直接提示，不回退 PATH。PATH 中的空项或相对目录不参与查找；变更系统 PATH 后需要重启 VSCode。
 
-如果没有找到显式目录或 PATH 工具链，插件在受信任工作区自动安装托管工具链；也可执行 **Teal: 安装 Teal 工具链**。下载源为 `dev-chee/teal-vscode` 的公开 GitHub Releases，归档按当前宿主选择，并校验 GitHub 提供的 SHA-256 digest。归档附带 `tealc`、`runtime/` 运行资源和标准包 Teal 源码，并必须包含完整性清单：
+**CNB VSIX**：如果没有显式目录或完整 PATH 工具链，`latest` 或与内置版本相同的固定标签使用已校验的包内 `tealc`。旧 GitHub 托管缓存不会覆盖它，升级 VSIX 即更新内置工具链。
+
+**开发包和旧版 VSIX**（或显式指定其他历史标签）：受信任工作区保留 GitHub 托管方式。下载源为
+`dev-chee/teal-vscode` 的公开 GitHub Releases，归档按当前宿主选择并校验 SHA-256：
 
 | 平台 | 发行归档 |
 | --- | --- |
@@ -43,9 +47,12 @@
 
 平台按扩展宿主的操作系统、架构和 libc/ARM ABI 选择；无法确认 ABI 时仍可配置本地工具链，但不会猜测托管归档。下载源尚未发布对应平台时，安装会明确失败，不下载其他架构代替。
 
-托管工具链安装到扩展宿主的全局存储目录。`teal.toolchain.path` 始终优先；空配置时依次使用 PATH、已安装的托管工具链、以及 target VSIX 内已校验的工具链。最后一项仅是离线兜底，不阻止正常的自动更新；固定 `teal.toolchain.release` 时，包内 Release 必须与该标签一致，否则不使用包内工具链。`teal.toolchain.release` 默认为 `latest`，与 CI 共用分页规则，选择版本号最高且包含全部 9 平台归档的正式 `toolchain-vX.Y.Z` Release；固定标签也必须包含全部目标。重新执行安装会先解析 Release，再按解析版本复用缓存，避免 `latest` 永久停留旧版本。下载源必须提供对应平台归档及 SHA-256 digest。安装、缓存加载与包内工具链共用分发校验：可执行文件必须是非空普通文件，Unix 下须可执行；根目录 `manifest.json` 覆盖该可执行文件、格式元数据和全部 `runtime/` 文件的相对路径、大小、SHA-256。包清单、实现源码、配置、模板和资源随包分发；Rust 等宿主实现源码、构建输入、符号链接及清单外文件会被拒绝。坏包不会切换当前安装，损坏的托管缓存或包内目录会被拒绝，可重新执行安装修复。
+旧版托管工具链安装到扩展宿主的全局存储目录，仍按其九平台 Release 合同验证。包内工具链和托管目录共用文件清单校验：
+可执行文件必须是非空普通文件且在 Unix 下可执行，`manifest.json` 记录可执行文件和运行资源的路径、大小及 SHA-256；
+符号链接、清单外文件和 Rust 宿主源码会被拒绝。
 
-`teal.toolchain.autoUpdate` 默认为 `true`。插件激活时和每 6 小时检查托管版本，同宿主多窗口共享检查时间和安装锁；固定标签保持锁定。执行 **Teal: 检查并更新 Teal 工具链** 可立即检查，绕过节流和自动更新开关。显式路径和完整 PATH 始终优先；后台失败只写日志并保留旧版本。成功切换后刷新 LSP，已运行的程序和调试进程继续使用保留的旧目录。首次安装期间的工具调用等待准备完成。
+`teal.toolchain.autoUpdate` 默认为 `true`，仅控制旧版 GitHub 托管更新。插件激活时和每 6 小时检查托管版本，
+同宿主多窗口共享检查时间和安装锁；固定标签保持锁定。托管更新失败时保留旧版，成功切换后刷新 LSP。
 
 多根工作区按所属文件夹读取更新开关和固定版本，不同固定标签独立保存安装选择。缓存状态保留当前版本与最近三个旧代次引用，另一窗口在该保留窗口内仍可离线选择原来的固定版本；更早的固定版本会按需重新下载。更新只刷新使用该版本的语言服务；新 LSP 启动失败会恢复本窗口的旧选择和语言服务，后续检查可重试已下载的候选目录。
 

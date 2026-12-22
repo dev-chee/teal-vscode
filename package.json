@@ -2,7 +2,7 @@
   "name": "teal-vscode",
   "displayName": "Teal Language for VS Code",
   "description": "Teal 语言支持：本地语言服务器、运行和源码调试。",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "dev-chee",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
@@ -181,13 +181,13 @@
           "type": "string",
           "default": "latest",
           "scope": "machine-overridable",
-          "description": "dev-chee/teal-vscode 的工具链 Release 标签；latest 使用版本号最高的完整正式版本，固定标签不追踪新版本。显式路径和完整 PATH 工具链优先。"
+          "description": "固定工具链标签。CNB VSIX 的 latest 使用随包校验的工具链，随扩展升级；旧版托管工具链仍从 GitHub 获取。显式路径和完整 PATH 工具链优先。"
         },
         "teal.toolchain.autoUpdate": {
           "type": "boolean",
           "default": true,
           "scope": "machine-overridable",
-          "description": "自动安装和更新托管工具链；激活时及每 6 小时检查。仅在受信任工作区运行，保留显式路径和完整 PATH 的优先级。"
+          "description": "自动安装和更新旧版 GitHub 托管工具链。CNB VSIX 内置的工具链随扩展升级；仅在受信任工作区运行。"
         },
         "teal.lsp.entryFiles": {
           "type": "array",

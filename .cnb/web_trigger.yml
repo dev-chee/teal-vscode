@@ -1,0 +1,13 @@
+branch:
+  - reg: ^main$
+    buttons:
+      - name: 验收并打包 Teal VS Code 扩展
+        description: 验证上游工具链并构建七个 VSIX，不上传 Marketplace
+        event: web_trigger_extension_package
+        permissions:
+          roles: [master]
+      - name: 发布 Teal VS Code 扩展
+        description: 验收七个 VSIX 并上传 Marketplace，版本取自 package.json
+        event: web_trigger_extension_release
+        permissions:
+          roles: [master]

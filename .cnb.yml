@@ -1,0 +1,63 @@
+main:
+  pull_request:
+    - name: extension-verify
+      ifModify:
+        - .cnb.yml
+        - .cnb/**
+        - src/**
+        - tests/**
+        - scripts/**
+        - syntaxes/**
+        - snippets/**
+        - '*.json'
+        - '*.mjs'
+        - pnpm-lock.yaml
+        - pnpm-workspace.yaml
+        - .vscodeignore
+      runner: { tags: 'cnb:arch:amd64', cpus: 1 }
+      docker: &ci_image { build: .cnb/Dockerfile }
+      stages:
+        - &install
+          name: install-dependencies
+          script: pnpm install --frozen-lockfile
+        - &verify
+          name: verify-extension
+          script: pnpm typecheck && pnpm lint && pnpm test:unit
+
+  web_trigger_extension_package: &package_extension
+    - name: package-extension
+      runner: &pack_runner { tags: 'cnb:arch:amd64', cpus: 2 }
+      docker: *ci_image
+      stages:
+        - *install
+        - *verify
+        - &package
+          name: build-and-verify-seven-vsix
+          timeout: 50m
+          imports:
+            - https://cnb.cool/teal-si/teal-vscode-deploy-secrets/-/blob/main/toolchain-read.yml
+          script: node scripts/cnb-extension.mjs package
+
+  api_trigger_extension_package: *package_extension
+
+  web_trigger_extension_release: &release_extension
+    - name: marketplace-release
+      runner: *pack_runner
+      docker: *ci_image
+      lock:
+        key: teal-vscode-marketplace
+        expires: 14400
+        wait: true
+        timeout: 14400
+      stages:
+        - *install
+        - *verify
+        - *package
+        - name: publish-marketplace
+          timeout: 20m
+          imports:
+            - https://cnb.cool/teal-si/teal-vscode-deploy-secrets/-/blob/main/toolchain-read.yml
+            - https://cnb.cool/teal-si/teal-vscode-deploy-secrets/-/blob/main/marketplace.yml
+          script: node scripts/cnb-extension.mjs publish
+
+  api_trigger_extension_release: *release_extension

@@ -89,6 +89,40 @@ test('a valid bundled toolchain remains available when the managed update cannot
     }
 });
 
+test('a verified CNB bundle beats a stale managed toolchain unless a different historical tag or path was selected', async () => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-environment-cnb-')));
+    const searchPath = process.env.PATH;
+    try {
+        const cnb = path.join(root, 'cnb'), managed = path.join(root, 'managed');
+        for (const directory of [cnb, managed]) {
+            await mkdir(directory);
+            await writeLocalToolchain(directory);
+        }
+        let managedReads = 0;
+        const preferred = async () => ({ directory: cnb, release: 'toolchain-v0.8.0', provider: 'cnb' as const });
+        environment.setBundledToolchainProvider(preferred, preferred);
+        environment.setManagedToolchainProvider(async () => { managedReads++; return managed; });
+        process.env.PATH = path.join(root, 'missing');
+        for (release of ['latest', 'toolchain-v0.8.0']) {
+            assert.equal(await environment.executable('teal'), path.join(cnb, executableName('teal')));
+        }
+        assert.equal(managedReads, 0);
+        release = 'toolchain-v0.7.0';
+        assert.equal(await environment.executable('teal'), path.join(managed, executableName('teal')));
+        assert.equal(managedReads, 1);
+        configured = managed;
+        release = 'latest';
+        assert.equal(await environment.executable('teal'), path.join(managed, executableName('teal')));
+        assert.equal(managedReads, 1);
+    } finally {
+        configured = ''; release = 'latest';
+        environment.setManagedToolchainProvider(undefined);
+        environment.setBundledToolchainProvider(undefined);
+        process.env.PATH = searchPath;
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
 test('bundled fallback honors each workspace pin and rechecks changes during preparation', async () => {
     const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-environment-pin-')));
     const searchPath = process.env.PATH;

@@ -260,7 +260,7 @@ async function verifyToolchainDistribution(directory, target) {
     return root;
 }
 
-/** CI 校验后记录正式 Release 或固定 GitLab 构建；包内回退不得猜测来源或跨目标使用。 */
+/** CI 校验后记录固定发行来源；包内回退不得猜测来源或跨目标使用。 */
 async function readToolchainIdentity(directory, target) {
     const { identity } = JSON.parse(await readFile(path.join(directory, 'manifest.json'), 'utf8'));
     const source = identity?.source;
@@ -277,10 +277,16 @@ async function readToolchainIdentity(directory, target) {
     }
     const published = !source && identity?.repository === distribution.repository
         && typeof identity.release === 'string' && /^toolchain-v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(identity.release);
-    if (identity?.target !== target || !published && !gitlab) {
+    const cnb = source?.kind === 'cnb' && identity?.repository === 'https://cnb.cool/teal-si/teal-lang'
+        && /^toolchain-v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(identity.release)
+        && /^[a-f0-9]{40}$/.test(source.sha) && /^[a-f0-9]{64}$/.test(source.archiveSha256)
+        && /^[a-zA-Z0-9_.-]{1,128}$/.test(source.buildId) && typeof source.buildId === 'string'
+        && /^[a-zA-Z0-9_.-]{1,128}$/.test(source.pipelineId) && typeof source.pipelineId === 'string'
+        && !['linux-armhf', 'darwin-x64'].includes(target);
+    if (identity?.target !== target || !published && !gitlab && !cnb) {
         throw new Error('Missing or invalid toolchain release identity.');
     }
-    return { repository: String(identity.repository), target: String(identity.target), release: String(identity.release) };
+    return { repository: String(identity.repository), target: String(identity.target), release: String(identity.release), ...(cnb ? { provider: 'cnb' } : {}) };
 }
 
 module.exports = { validateToolchainArchiveListing, validateToolchainArchiveTypes, verifyToolchainDistribution, readToolchainIdentity };

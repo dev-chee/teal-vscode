@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { usesCnbBundle, type BundledToolchain } from './bundledToolchain';
 import { isLocalTealDocument } from './documents';
 import { isSupported } from './environment';
 import { currentManagedToolchainTarget, installManagedToolchain, loadManagedToolchain, updateManagedToolchain, type ManagedToolchainStorage } from './managedToolchain';
@@ -35,6 +36,7 @@ export class WorkspaceToolchains {
         private readonly context: ManagedToolchainStorage,
         private readonly refresh: (force: boolean, keys: readonly string[]) => Promise<void>,
         private readonly log: (message: string) => void,
+        private readonly bundled?: () => Promise<BundledToolchain | undefined>,
     ) {}
 
     private storage(release: string): ManagedToolchainStorage {
@@ -67,10 +69,11 @@ export class WorkspaceToolchains {
         const configured = config.get<string>('toolchain.path', '').trim();
         const fromPath = configured ? undefined : await this.localPathToolchain();
         const release = toolchainRelease(resource);
-        if (!configured && !isCompleteToolchain(fromPath)) await this.load(release);
+        const local = !!configured || isCompleteToolchain(fromPath) || usesCnbBundle(await this.bundled?.(), release);
+        if (!local) await this.load(release);
         return { trusted: vscode.workspace.isTrusted, supported: isSupported() && !!currentManagedToolchainTarget(),
             autoUpdate: config.get<boolean>('toolchain.autoUpdate', true), release,
-            local: !!configured || isCompleteToolchain(fromPath) };
+            local };
     }
 
     /** 与 LanguageClients 的分组键一致；本地路径及其他固定版本不参与此次切换。 */
@@ -216,6 +219,11 @@ export class WorkspaceToolchains {
         const release = toolchainRelease(resource);
         const target = currentManagedToolchainTarget();
         if (!target) throw new Error('No managed Teal toolchain matches this host architecture and ABI. Configure teal.toolchain.path manually.');
+        const bundled = await this.bundled?.();
+        if (bundled && usesCnbBundle(bundled, release)) {
+            report('This toolchain is included in the installed VSIX. Update the extension to upgrade it.');
+            return { release: bundled.release, target };
+        }
         await this.load(release);
         const installed = await installManagedToolchain(this.storage(release), release, target, report, { canCommit: async () =>
             !this.stopped && vscode.workspace.isTrusted && toolchainRelease(resource) === release });

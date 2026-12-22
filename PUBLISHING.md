@@ -1,6 +1,54 @@
 # 发布到 Visual Studio Marketplace
 
-插件发布由 GitLab 的 `release`（或 `release/*`）分支推送触发。流水线使用 Windows x64、Ubuntu x64（WSL）和 macOS x64 三个 Runner，为全部九个桌面目标生成内置 Teal 工具链的 VSIX。全部验证和打包成功后才自动打标签并上架；不需要手动创建版本标签。
+## CNB 发布
+
+新发布使用 [CNB 插件仓库](https://cnb.cool/teal-si/teal-vscode)。在同一版本迁移期间不要同时从 GitLab 上架同一个 Marketplace 扩展。GitLab 九目标流程留作历史兼容，不参与 CNB 新发行。
+
+1. 在 `package.json` 明确指定尚未上架的稳定插件版本，更新 `CHANGELOG.md`；插件版本和 Teal 版本分别管理。
+2. 在 [`.cnb/extension-release.json`](.cnb/extension-release.json) 指定已发布的 Teal `toolchain-vX.Y.Z`。
+   先确认该版本在 `teal-si/teal-lang` 的 Release 上七个工具链包和手册附件齐全，且有 CNB 标签来源注解。
+   标签未发布、资料不完整、存在摘要冲突时停在验证阶段，不会自动退回旧版或接受 `latest`。
+3. 推送经审核的提交到 CNB `main`。普通推送和标签不触发发布。只需制品时使用
+   **「验收并打包 Teal VS Code 扩展」**；需要上架时明确选择 **「发布 Teal VS Code 扩展」**。
+   两个按钮均只出现在 `main`，需要写权限与 `master` 角色。在 API 上用
+   `POST https://api.cnb.cool/teal-si/teal-vscode/-/build/start`，仅传
+   `{"branch":"main","event":"api_trigger_extension_package"}` 或事件 `api_trigger_extension_release`；
+   令牌需有 `repo-cnb-trigger:rw`。不要使用自定义配置、变量覆盖或旧提交。
+4. 流水线锁定当前提交，同时核对上游标签、提交、构建 ID、七个摘要和附件。Linux x64 运行原生协议集成测试；
+   其他目标只验证并打包原生归档，不能据此宣布全平台原生测试通过。逐个回读 VSIX 的身份、平台、内置清单和文件摘要，
+   把七个 VSIX 和回执存入本次 CNB 构建提交附件（30 天），在日志中输出文件名及 SHA-256。
+5. 正式发布任务使用同一流水线内的回执和文件再次验证后，上传到 `dev-chee.teal-vscode`。
+   上传成功不等于商店可安装；在对应提交运行 `node scripts/cnb-extension.mjs status`，确认七个平台均可见且通过验证，
+   或在 Marketplace 后台检查。上架版本以 Marketplace 为准，本流程不创建 Git 标签，也不回写仓库文件。
+
+目标为 `win32-x64`、`win32-arm64`、`linux-x64`、`linux-arm64`、`alpine-x64`、
+`alpine-arm64`、`darwin-arm64`。不重新编译 Teal，不含 Linux ARMv7 或 Intel macOS，不混用历史二进制。
+同版本已存在时，只接受从 Marketplace 回读后摘要完全相同的 VSIX；无法比对或发现不同内容就停下，
+不能用 `--skip-duplicate` 掩盖冲突。若仅部分平台上传成功，先保留原 CNB 构建 URL、ID、附件及摘要；
+只有保留相同构建工作区才可重试该发布阶段。若 CNB 重试不给原文件，由发布负责人核对冻结的附件后
+通过 Marketplace 后台补传缺失目标，不启动新构建覆盖原版本。
+
+### CNB 首次配置
+
+在私有的 `teal-si/teal-vscode-deploy-secrets` 仓库 `main` 上配置流水线引用的两个文件；
+不存在或还未授权的密钥仓库不会由本仓库自动创建。按 [CNB 引用权限规则](https://docs.cnb.cool/zh/build/file-reference.html)
+只放行 `teal-si/teal-vscode` 的 `main` 与相应人工事件，禁止 PR 和分支推送读取：
+
+| 文件 | 用途及许可事件 |
+| --- | --- |
+| `toolchain-read.yml` | `TEAL_CNB_READ_TOKEN`，只能读取 `teal-si/teal-lang` 的标签、标签注解、Release 和附件；允许两种打包、两种正式发布事件。 |
+| `marketplace.yml` | `AZURE_TENANT_ID`、`AZURE_CLIENT_ID`、`AZURE_CLIENT_SECRET`（同一已获发布权限的 Entra 身份）；或仍有效且具有 Marketplace Manage 的 `VSCE_PAT`，两种方式不要同时设置。只允许两种正式发布事件。 |
+
+CNB 自动注入的 `CNB_TOKEN` 用于当前插件仓库的提交附件，不用于 Marketplace 或读取另一私有仓库。
+Marketplace 的发布身份必须已加入 `dev-chee` 发布者并具备上传权限；`vsce verify-pat` 只做无上传的权限预检，
+不能替代实际的发布权限验收。优先使用 [Microsoft Entra 身份或适用的 Marketplace 认证方式](https://code.visualstudio.com/api/working-with-extensions/publishing-extension)；
+GitHub Actions 的 OIDC Trusted Publishing 不能直接复用在 CNB；CNB 的 Entra 环境凭据方式须在实际发布者下验收。
+微软公告全球 PAT 将于 2027-01-27 停用，不要把旧全球 PAT 作为长期发布方案。
+
+## 历史 GitLab 发布
+
+旧流程由 GitLab 的 `release`（或 `release/*`）分支推送触发。旧 Runner 和来源快照仍按九目标合同解析，
+不使用上述 CNB 版本清单。本节仅供维护现存流水线和历史制品。
 
 ## 版本与发布顺序
 

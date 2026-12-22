@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { resolveBundledToolchain } from './bundledToolchain';
+import { hasCnbBundledIdentity, resolveBundledToolchain } from './bundledToolchain';
 import { isSupported, requireExecution, setBundledToolchainProvider, setManagedToolchainProvider } from './environment';
 import { DebugAdapter, DebugConfigurations, debugFile, runFile } from './execution';
 import { isLocalTealDocument } from './documents';
@@ -17,12 +17,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const reporter = new Reporter(output);
     clients = new LanguageClients(reporter);
     const managed = clients;
-    const updater = new WorkspaceToolchains(context, (force, keys) => managed.refreshScopes(keys, force), message => output.appendLine(message));
+    let bundled: ReturnType<typeof resolveBundledToolchain> | undefined;
+    const readBundle = () => bundled ??= resolveBundledToolchain(context.extensionUri.fsPath);
+    let cnb: ReturnType<typeof hasCnbBundledIdentity> | undefined;
+    const readCnbBundle = async () => await (cnb ??= hasCnbBundledIdentity(context.extensionUri.fsPath)) ? readBundle() : undefined;
+    const updater = new WorkspaceToolchains(context, (force, keys) => managed.refreshScopes(keys, force), message => output.appendLine(message), readCnbBundle);
     updates = updater;
     setManagedToolchainProvider(resource => updater.directory(resource));
-    // 只在首个实际工具调用时校验包内目录；普通开发 VSIX 没有该目录，会安全地回退到托管安装。
-    let bundled: ReturnType<typeof resolveBundledToolchain> | undefined;
-    setBundledToolchainProvider(() => bundled ??= resolveBundledToolchain(context.extensionUri.fsPath));
+    // 普通开发 VSIX 没有包内目录，继续使用原有托管安装。
+    setBundledToolchainProvider(readBundle, readCnbBundle);
     const configurationChanged = (event?: vscode.ConfigurationChangeEvent) => { void updater.configurationChanged(event).catch(error => output.appendLine(`[Toolchain update] ${String(error)}`)); };
     const configuration = new DebugConfigurations();
     context.subscriptions.push(

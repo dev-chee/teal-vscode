@@ -5,6 +5,21 @@ import { readToolchainIdentity, verifyToolchainDistribution } from './toolchainD
 export interface BundledToolchain {
     directory: string;
     release: string;
+    provider?: 'cnb';
+}
+
+/** CNB 安装的工具链由 VSIX 升级；旧 GitHub 托管缓存不能覆盖同版本或默认选择。 */
+export function usesCnbBundle(bundle: BundledToolchain | undefined, release: string): boolean {
+    return bundle?.provider === 'cnb' && (release === 'latest' || bundle.release === release);
+}
+
+/** 只识别来源，不代替启动前的完整发行目录验证。 */
+export async function hasCnbBundledIdentity(extensionPath: string, target = currentToolchainTarget()): Promise<boolean> {
+    if (!target) return false;
+    try {
+        const identity = await readToolchainIdentity(path.join(extensionPath, 'dist', 'toolchain'), target);
+        return identity.provider === 'cnb';
+    } catch { return false; }
 }
 
 /**
@@ -16,7 +31,7 @@ export async function resolveBundledToolchain(extensionPath: string, target = cu
     try {
         const directory = await verifyToolchainDistribution(path.join(extensionPath, 'dist', 'toolchain'), target);
         const identity = await readToolchainIdentity(directory, target);
-        return { directory, release: identity.release };
+        return { directory, release: identity.release, ...(identity.provider === 'cnb' ? { provider: 'cnb' } : {}) };
     } catch {
         return undefined;
     }

@@ -1,5 +1,12 @@
 .git/**
 .github/**
+.gitlab/**
+.gitlab-ci.yml
+.cnb/**
+.cnb.yml
+.gitignore
+AGENTS.md
+PUBLISHING.md
 .vscode/**
 .vscode-test/**
 node_modules/**
