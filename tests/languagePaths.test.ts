@@ -88,3 +88,26 @@ test('duplicate path snapshots preserve the first editor identity', async () => 
         assert.equal(paths.toEditor(realFile), aliasFile);
     } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+
+test('incremental open and close maintain preferred linked document paths', async t => {
+    const directory = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-path-incremental-')));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const root = path.join(directory, 'project'), external = path.join(directory, 'external');
+    await mkdir(root); await mkdir(external);
+    const canonical = path.join(external, 'lib.tl');
+    await writeFile(canonical, '');
+    await symlink(external, path.join(root, 'linked'), 'junction');
+    const opened = path.join(root, 'linked', 'lib.tl');
+    const paths = await LanguagePaths.create(root, [{ path: canonical }]);
+    paths.openDocument(opened);
+    assert.equal(paths.toCanonical(opened), canonical);
+    assert.equal(paths.toEditor(canonical), opened, 'own opened buffer takes priority');
+    paths.closeDocument(opened);
+    assert.equal(paths.toEditor(canonical), canonical);
+    paths.openDocument(opened);
+    assert.equal(paths.toEditor(canonical), opened);
+    paths.closeDocument(opened);
+    paths.closeDocument(canonical);
+    assert.equal(paths.toEditor(canonical), canonical);
+});

@@ -25,6 +25,8 @@ async function fixture(start = true) {
     class Session implements LanguageSession {
         running = true;
         disposed = false;
+        incrementalDiskChanges = false;
+        handlesDiskChanges() { return this.incrementalDiskChanges; }
         beforeDispose?: () => void;
         constructor(readonly group: LanguageGroup) { created.push(this); }
         isRunning() { return this.running; }
@@ -293,4 +295,43 @@ test('diagnostic ownership is refreshed after startup, removal and failed scoped
         assert.equal(owners.at(-1), f.parent.key);
     } finally { await f.dispose(); }
     assert.equal(owners.at(-1), undefined);
+});
+
+
+test('disk changes use the incremental watcher only for a running supporting session', async () => {
+    const f = await fixture();
+    try {
+        f.created[0].incrementalDiskChanges = true;
+        f.manager.diskChanged(document(path.join(f.child.root, 'other.tl')));
+        await f.manager.refresh();
+        assert.equal(f.count(f.parent), 1);
+        assert.equal(f.count(f.child), 2, 'old server still restarts');
+        f.created[0].incrementalDiskChanges = false;
+        f.manager.diskChanged(document(path.join(f.parent.root, 'other.tl')));
+        await f.manager.refresh();
+        assert.equal(f.count(f.parent), 2, 'loss of capability restores restart fallback');
+    } finally { await f.dispose(); }
+});
+
+
+test('a stable selector still restarts when its workspace link is retargeted', async t => {
+    const directory = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-root-retarget-')));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const a = path.join(directory, 'a'), b = path.join(directory, 'b'), alias = path.join(directory, 'alias');
+    await mkdir(a); await mkdir(b); await symlink(a, alias, 'junction');
+    let groups = [{ key: 'root', root: alias, selectorSignature: 'stable', documents: [document(path.join(alias, 'first.tl'))] }];
+    let starts = 0;
+    const manager = new LanguageSessions({ groups: () => groups, report: error => { throw error; },
+        start: async () => { starts++; return { isRunning: () => true, async dispose() {} }; } });
+    try {
+        await manager.refresh();
+        groups = [{ ...groups[0], documents: [...groups[0].documents, document(path.join(alias, 'second.tl'))] }];
+        await manager.refresh();
+        assert.equal(starts, 1);
+        await rm(alias);
+        await symlink(b, alias, 'junction');
+        groups = [{ ...groups[0], documents: [...groups[0].documents, document(path.join(alias, 'third.tl'))] }];
+        await manager.refresh();
+        assert.equal(starts, 2);
+    } finally { await manager.dispose(); }
 });

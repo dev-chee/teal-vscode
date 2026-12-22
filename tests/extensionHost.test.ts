@@ -411,8 +411,17 @@ export function run(): Promise<void> {
                 await writeFile(initial, 'fn watch_initial() { }\n');
                 await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(initial)));
                 await waitFor(async () => (await symbols('watch_initial'))?.some((item) => item.name === 'watch_initial') ? true : undefined, 'initial LSP symbol must be available');
+                // 首次符号查询可以早于 VS Code 文件监听实际就绪；
+                // 先观察独立探针，再验收单次 create/change/delete，不以重试掩盖单次事件丢失。
+                const probe = path.join(root, 'watch-probe.tl');
+                await waitForWatcher(() => writeFile(probe, 'fn watch_ready() { }\n'),
+                    async () => (await symbols('watch_ready'))?.some(item => item.name === 'watch_ready') === true,
+                    'local source watcher did not become ready');
+                await rm(probe);
+                await waitFor(async () => ((await symbols('watch_ready')) ?? []).every(item => item.name !== 'watch_ready') ? true : undefined,
+                    'watcher probe must be cleared before the single create');
                 await writeFile(created, 'fn watch_created() { }\n');
-                await waitFor(async () => (await symbols('watch_created'))?.some((item) => item.name === 'watch_created') ? true : undefined, 'watcher create must restart LSP and publish the new file');
+                await waitFor(async () => (await symbols('watch_created'))?.some((item) => item.name === 'watch_created') ? true : undefined, 'watcher create must publish the new file');
                 await writeFile(created, 'fn watch_changed() { }\n');
                 await waitFor(async () => (await symbols('watch_changed'))?.some((item) => item.name === 'watch_changed') ? true : undefined, 'watcher change must refresh LSP symbols');
                 await vscode.workspace.fs.delete(vscode.Uri.file(created));

@@ -26,6 +26,8 @@ let disposedWatchers = 0;
 let exerciseProcess = false;
 let shutdownTimesOut = false;
 let closedBeforeClientTimeout = false;
+let watcherChanged: ((uri: ReturnType<typeof fileUri>) => void) | undefined;
+let configChanged: ((event: { affectsConfiguration(section: string): boolean }) => void) | undefined;
 let shutdownNotification: boolean | 'force' | undefined;
 const folder = { uri: { fsPath: tmpdir(), toString: () => pathToFileURL(tmpdir()).toString() }, name: 'fixture', index: 0 };
 let folders: Array<typeof folder> = [];
@@ -37,17 +39,19 @@ function fileUri(file: string) {
 const vscode = {
     workspace: {
         isTrusted: true,
+        get workspaceFolders() { return folders; },
         textDocuments: [{ uri: { scheme: 'file', fsPath: path.join(tmpdir(), 'main.tl'), toString: () => pathToFileURL(path.join(tmpdir(), 'main.tl')).toString() }, languageId: 'teal', isClosed: false }],
         getWorkspaceFolder: (uri: { fsPath: string }) => folders.filter(item => isWithinRoot(item.uri.fsPath, uri.fsPath)).sort((a, b) => b.uri.fsPath.length - a.uri.fsPath.length)[0] ?? folder,
         getConfiguration: () => ({ get: () => entries }),
         onDidOpenTextDocument: noop, onDidCloseTextDocument: noop,
-        onDidChangeWorkspaceFolders: noop, onDidGrantWorkspaceTrust: noop, onDidChangeConfiguration: noop,
+        onDidChangeWorkspaceFolders: noop, onDidGrantWorkspaceTrust: noop,
+        onDidChangeConfiguration: (listener: typeof configChanged) => { configChanged = listener; return noop(); },
         createFileSystemWatcher: () => {
             if (fault === 'watcher') throw new Error('watcher setup failed');
             return { dispose() { disposedWatchers++; }, onDidCreate: () => {
                 if (fault === 'listener') throw new Error('watcher listener failed');
                 return noop();
-            }, onDidChange: noop, onDidDelete: noop };
+            }, onDidChange: (listener: typeof watcherChanged) => { watcherChanged = listener; return noop(); }, onDidDelete: noop };
         },
     },
     Uri: { file: fileUri, parse: (value: string) => fileUri(fileURLToPath(value)) },
@@ -85,7 +89,7 @@ class Client {
 
 loader._load = (request, parent, isMain) => {
     if (request === 'vscode') return vscode;
-    if (request === 'vscode-languageclient/node') return { LanguageClient: Client, State: { Running: 2 }, CloseAction: {}, ErrorAction: {} };
+    if (request === 'vscode-languageclient/node') return { CancellationToken: { None: {} }, LanguageClient: Client, State: { Running: 2 }, CloseAction: {}, ErrorAction: {} };
     if (request === './environment' && parent?.filename.endsWith('languageClient.js')) return { isSupported: () => true, toolInvocation: async () => ({ command: executableFile, args: executableArgs, cli: executableFile }) };
     return originalLoad.call(Module, request, parent, isMain);
 };
@@ -258,5 +262,94 @@ test('diagnostics from a later linked child remain visible through its editor pa
         folders = [];
         vscode.workspace.textDocuments.splice(0, vscode.workspace.textDocuments.length, ...documents);
         await rm(directory, { recursive: true, force: true });
+    }
+});
+
+
+test('registered disk watcher avoids redundant restart, old clients and unregistration keep fallback', async t => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-client-native-watch-')));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const documents = [...vscode.workspace.textDocuments];
+    const main = path.join(root, 'main.tl'), changed = path.join(root, 'closed.tl');
+    await writeFile(main, ''); await writeFile(changed, '');
+    executableFile = path.join(root, 'teal.exe');
+    await writeFile(executableFile, 'fixture');
+    vscode.workspace.textDocuments.splice(0, documents.length, { uri: fileUri(main), languageId: 'teal', isClosed: false });
+    folders = [{ uri: fileUri(root), name: 'watch', index: 0 }];
+    clientOptions.length = 0;
+    const errors: unknown[] = [];
+    const clients = new LanguageClients({ report: (error: unknown) => errors.push(error), output: { appendLine() {} }, reset() {} } as unknown as Reporter);
+    try {
+        await clients.refresh();
+        assert.ok(clientOptions[0].synchronize?.fileEvents, 'own root watcher is connected to protocol batching');
+        const watcher = { id: 'native', method: 'workspace/didChangeWatchedFiles', registerOptions: { watchers: [{ globPattern: '**/*.tl' }] } };
+        await clientOptions[0].middleware!.handleRegisterCapability!({ registrations: [watcher] }, async () => {});
+        watcherChanged!(fileUri(changed));
+        await clients.refresh();
+        assert.equal(clientOptions.length, 1, 'registered incremental watcher keeps process');
+        // Only settings consumed by language server startup should trigger restart.
+        configChanged!({ affectsConfiguration: section => section === 'teal' || section === 'teal.run' });
+        await clients.refresh();
+        assert.equal(clientOptions.length, 1);
+        await clientOptions[0].middleware!.handleUnregisterCapability!({ unregisterations: [{ id: watcher.id, method: watcher.method }] }, async () => {});
+        watcherChanged!(fileUri(changed));
+        await clients.refresh();
+        assert.equal(clientOptions.length, 2, 'unregistration restores legacy behavior');
+        configChanged!({ affectsConfiguration: section => section === 'teal' || section === 'teal.lsp' });
+        await clients.refresh();
+        assert.equal(clientOptions.length, 3, 'LSP settings are still applied');
+        assert.deepEqual(errors, []);
+    } finally {
+        await clients.dispose();
+        await executables.disposeLanguageServerExecutables();
+        folders = [];
+        vscode.workspace.textDocuments.splice(0, vscode.workspace.textDocuments.length, ...documents);
+    }
+});
+
+
+test('a leaf workspace keeps its server when opening a linked document and releases the alias on close', async t => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-client-live-open-')));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const documents = [...vscode.workspace.textDocuments];
+    const project = path.join(root, 'project'), external = path.join(root, 'external');
+    await mkdir(project); await mkdir(external);
+    const main = path.join(project, 'main.tl'), canonical = path.join(external, 'other.tl');
+    const alias = path.join(project, 'linked');
+    await writeFile(main, ''); await writeFile(canonical, '');
+    await symlink(external, alias, 'junction');
+    const linked = { uri: fileUri(path.join(alias, 'other.tl')), languageId: 'teal', isClosed: false };
+    executableFile = path.join(root, 'teal.exe');
+    await writeFile(executableFile, 'fixture');
+    vscode.workspace.textDocuments.splice(0, documents.length, { uri: fileUri(main), languageId: 'teal', isClosed: false });
+    folders = [{ uri: fileUri(project), name: 'leaf', index: 0 }];
+    clientOptions.length = 0;
+    const errors: unknown[] = [];
+    const clients = new LanguageClients({ report: (error: unknown) => errors.push(error), output: { appendLine() {} } } as unknown as Reporter);
+    try {
+        await clients.refresh();
+        const options = clientOptions[0];
+        assert.match(JSON.stringify(options.documentSelector), /\*\*\/\*/);
+        vscode.workspace.textDocuments.push(linked);
+        await options.middleware!.didOpen!(linked as unknown as import('vscode').TextDocument, async document => {
+            assert.equal(options.uriConverters!.code2Protocol(document.uri), pathToFileURL(canonical).href);
+        });
+        await clients.refresh();
+        assert.equal(clientOptions.length, 1, 'same root remains alive when the set of documents changes');
+        assert.equal(options.uriConverters!.protocol2Code(pathToFileURL(canonical).href).fsPath, linked.uri.fsPath);
+        linked.isClosed = true;
+        vscode.workspace.textDocuments.pop();
+        await options.middleware!.didClose!(linked as unknown as import('vscode').TextDocument, async document => {
+            assert.equal(options.uriConverters!.code2Protocol(document.uri), pathToFileURL(canonical).href);
+        });
+        await clients.refresh();
+        assert.equal(clientOptions.length, 1);
+        assert.equal(options.uriConverters!.protocol2Code(pathToFileURL(canonical).href).fsPath, canonical);
+        assert.deepEqual(errors, []);
+    } finally {
+        await clients.dispose();
+        await executables.disposeLanguageServerExecutables();
+        folders = [];
+        vscode.workspace.textDocuments.splice(0, vscode.workspace.textDocuments.length, ...documents);
     }
 });

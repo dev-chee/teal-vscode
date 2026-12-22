@@ -1,12 +1,13 @@
 import * as path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import * as vscode from 'vscode';
-import { CloseAction, ErrorAction, LanguageClient, State, type LanguageClientOptions } from 'vscode-languageclient/node';
+import { CancellationToken, CloseAction, ErrorAction, LanguageClient, State, type LanguageClientOptions } from 'vscode-languageclient/node';
 import { stringArray } from './configuration';
 import { isLocalTealDocument } from './documents';
 import { toolInvocation, isSupported } from './environment';
 import { LanguagePaths, resolveDocumentPaths, type ResolvedDocumentPaths } from './languagePaths';
 import { LanguageDiagnostics } from './languageDiagnostics';
+import { isWithinRoot } from './platform';
 import { LanguageSessions, type LanguageGroup, type LanguageSession } from './languageSessions';
 import { languageServerEnvironment, releaseLanguageServerExecutable, stageLanguageServerExecutable } from './languageServerExecutable';
 import { launchLanguageServer } from './languageServerProcess';
@@ -14,6 +15,8 @@ import type { Reporter } from './reporting';
 
 interface Group extends LanguageGroup {
     folder: vscode.WorkspaceFolder;
+    workspace: boolean;
+    patterns: string[];
     documents: { uri: string; path: string }[];
     allDocuments: { path: string }[];
     resolvePaths(): Promise<ResolvedDocumentPaths>;
@@ -32,13 +35,25 @@ export class LanguageClients {
 
     constructor(private readonly reporter: Reporter) {
         this.sessions = new LanguageSessions({ groups: () => this.groups(), start: (group) => this.start(group), report: (error) => reporter.report(error), changed: () => { for (const diagnostics of this.diagnostics) diagnostics.refresh(); } });
+        const localDocuments = new Set(vscode.workspace.textDocuments.filter(isLocalTealDocument).map(document => document.uri.toString()));
         this.subscriptions = [
-            vscode.workspace.onDidOpenTextDocument(() => this.sessions.schedule()),
-            vscode.workspace.onDidCloseTextDocument(() => this.sessions.schedule()),
+            vscode.workspace.onDidOpenTextDocument(document => {
+                if (isLocalTealDocument(document)) {
+                    localDocuments.add(document.uri.toString());
+                    this.sessions.schedule();
+                }
+            }),
+            vscode.workspace.onDidCloseTextDocument(document => {
+                // Close 也可能来自语言模式切换；按此前的成员身份判断。
+                if (localDocuments.delete(document.uri.toString()) || document.languageId === 'teal' && document.uri.scheme === 'file') this.sessions.schedule();
+            }),
             vscode.workspace.onDidChangeWorkspaceFolders(() => this.sessions.schedule(true)),
             vscode.workspace.onDidGrantWorkspaceTrust(() => this.sessions.schedule(true)),
             vscode.workspace.onDidChangeConfiguration((event) => {
-                if (event.affectsConfiguration('teal')) { reporter.reset(); this.sessions.schedule(true); }
+                if (event.affectsConfiguration('teal')) reporter.reset();
+                // 运行参数、工具链自动更新开关等不会改变已启动 LSP 的配置。
+                if (event.affectsConfiguration('teal.lsp') || event.affectsConfiguration('teal.toolchain.path')
+                    || event.affectsConfiguration('teal.toolchain.release')) this.sessions.schedule(true);
             }),
         ];
     }
@@ -49,14 +64,27 @@ export class LanguageClients {
         let pathSnapshot: Promise<ResolvedDocumentPaths> | undefined;
         const resolvePaths = () => pathSnapshot ??= resolveDocumentPaths(allDocuments);
         const groups = new Map<string, Group>();
+        const workspaceFolders = vscode.workspace.workspaceFolders ?? [];
         for (const document of vscode.workspace.textDocuments) {
             if (!isLocalTealDocument(document)) continue;
             const parent = vscode.Uri.file(path.dirname(document.uri.fsPath));
-            const folder = vscode.workspace.getWorkspaceFolder(document.uri) ?? { uri: parent, name: path.basename(parent.fsPath), index: 0 };
+            const workspace = vscode.workspace.getWorkspaceFolder(document.uri);
+            const folder = workspace ?? { uri: parent, name: path.basename(parent.fsPath), index: 0 };
             const key = folder.uri.toString();
-            const group = groups.get(key) ?? { key, root: folder.uri.fsPath, folder, documents: [], allDocuments, resolvePaths };
+            const group = groups.get(key) ?? { key, root: folder.uri.fsPath, folder, workspace: !!workspace, patterns: [], documents: [], allDocuments, resolvePaths };
             group.documents.push({ uri: document.uri.toString(), path: document.uri.fsPath });
             groups.set(key, group);
+        }
+        for (const group of groups.values()) {
+            // 工作区叶根使用稳定递归选择器；非工作区文件按其直属目录分组。
+            // 包含嵌套工作区的父根保留精确文档选择器，避免两个客户端同时
+            // 处理子根的缓冲区及请求（VS Code glob 不支持整棵子树排除）。
+            const nested = group.workspace && workspaceFolders.some(folder =>
+                folder.uri.toString() !== group.key && isWithinRoot(group.root, folder.uri.fsPath));
+            const root = globLiteral(group.root.replace(/\\/g, '/').replace(/\/$/, ''));
+            group.patterns = nested ? group.documents.map(document => globLiteral(document.path.replace(/\\/g, '/')))
+                : [root + (group.workspace ? '/**/*' : '/*')];
+            group.selectorSignature = JSON.stringify([...group.patterns].sort());
         }
         return [...groups.values()];
     }
@@ -120,22 +148,58 @@ export class LanguageClients {
                 return file === uri.fsPath ? uri : vscode.Uri.file(file).with({ query: uri.query, fragment: uri.fragment });
             };
             this.diagnostics.add(diagnostics);
+            const nativeWatchers = new Set<string>();
             const options: LanguageClientOptions = {
-                documentSelector: group.documents.map((document) => ({ language: 'teal', scheme: 'file', pattern: globLiteral(document.path.replace(/\\/g, '/')) })),
+                documentSelector: group.patterns.map(pattern => ({ language: 'teal', scheme: 'file', pattern })),
                 workspaceFolder: group.folder,
                 uriConverters: {
                     code2Protocol: uri => mapUri(uri, file => paths.toCanonical(file)).toString(),
                     protocol2Code: value => mapUri(vscode.Uri.parse(value), file => activePaths(file).toEditor(file)),
                 },
                 initializationOptions: { entryFiles },
+                synchronize: {},
                 outputChannel: this.reporter.output,
                 traceOutputChannel: this.reporter.output,
                 errorHandler: { error: () => ({ action: ErrorAction.Shutdown }), closed: () => ({ action: CloseAction.DoNotRestart }) },
                 middleware: {
+                    didOpen: async (document, next) => {
+                        paths.openDocument(document.uri.fsPath);
+                        await next(document);
+                    },
+                    didClose: async (document, next) => {
+                        // next 同步构造协议 URI，完成后才释放别名；若期间重开则保留新映射。
+                        await next(document);
+                        if (!vscode.workspace.textDocuments.some(current =>
+                            isLocalTealDocument(current) && current.uri.toString() === document.uri.toString())) {
+                            for (const openPaths of this.paths.values()) openPaths.closeDocument(document.uri.fsPath);
+                        }
+                    },
+                    handleRegisterCapability: async (params, next) => {
+                        await next(params, CancellationToken.None);
+                        for (const registration of params.registrations) {
+                            // 只有服务器实际登记了文件监听，才可以不重启。
+                            if (registration.method === 'workspace/didChangeWatchedFiles'
+                                && Array.isArray(registration.registerOptions?.watchers)
+                                && registration.registerOptions.watchers.some((watcher: { globPattern?: string | { pattern?: string }; kind?: number }) =>
+                                    (typeof watcher.globPattern === 'string' ? watcher.globPattern : watcher.globPattern?.pattern) === '**/*.tl'
+                                    && (watcher.kind === undefined || (watcher.kind & 7) === 7))) nativeWatchers.add(registration.id);
+                        }
+                    },
+                    handleUnregisterCapability: async (params, next) => {
+                        await next(params, CancellationToken.None);
+                        for (const registration of params.unregisterations) nativeWatchers.delete(registration.id);
+                    },
                     handleDiagnostics: (uri, items, next) => diagnostics.update(uri, activePaths(uri.fsPath).toCanonical(uri.fsPath), items, next),
                     provideWorkspaceSymbols: async (query, token, next) => {
                         const symbols = await next(query, token);
-                        return symbols?.filter((symbol) => this.sessions.owner(activePaths(symbol.location.uri.fsPath).toCanonical(symbol.location.uri.fsPath)) === group.key);
+                        // 同一个 workspace-symbol 响应通常有多个位于同一文件的符号。
+                        // 只在单个同步过滤阶段复用归属结果，不跨请求缓存拓扑。
+                        const owners = new Map<string, string | undefined>();
+                        return symbols?.filter(symbol => {
+                            const file = symbol.location.uri.fsPath;
+                            if (!owners.has(file)) owners.set(file, this.sessions.owner(activePaths(file).toCanonical(file)));
+                            return owners.get(file) === group.key;
+                        });
                     },
                 },
             };
@@ -156,10 +220,14 @@ export class LanguageClients {
             }));
             const fileWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(group.folder, '**/*.tl'));
             subscriptions.push(fileWatcher);
+            // 同一根监听经语言客户端批量发送。即使原生动态监听正换代，
+            // 本地文件变化仍有通知；未登记能力的旧服务保留 restart 回退。
+            options.synchronize!.fileEvents = fileWatcher;
             const changed = (uri: vscode.Uri) => this.sessions.diskChanged({ uri: uri.toString(), path: uri.fsPath });
             subscriptions.push(fileWatcher.onDidCreate(changed), fileWatcher.onDidDelete(changed), fileWatcher.onDidChange(changed));
             const session: LanguageSession = {
                 isRunning: () => active.state === State.Running,
+                handlesDiskChanges: () => nativeWatchers.size > 0,
                 dispose,
             };
             this.reporter.output.appendLine(`[LSP] Starting ${command} in ${group.root}`);

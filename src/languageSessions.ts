@@ -5,10 +5,13 @@ export interface LanguageGroup {
     key: string;
     root: string;
     documents: readonly { uri: string; path: string }[];
+    /** 稳定范围选择器不随打开的文档集合改变。 */
+    selectorSignature?: string;
 }
 
 export interface LanguageSession {
     isRunning(): boolean;
+    handlesDiskChanges?(): boolean;
     dispose(): Promise<void>;
 }
 
@@ -33,6 +36,9 @@ export class LanguageSessions<Group extends LanguageGroup> {
     diskChanged(file: { uri: string; path: string }): void {
         if (this.stopping) return;
         for (const group of this.host.groups()) {
+            const current = this.sessions.get(group.key)?.session;
+            // 原生 LSP 已登记文件监听时由协议增量处理；旧工具链保留重启兜底。
+            if (current?.isRunning() && current.handlesDiskChanges?.()) continue;
             if (!group.documents.some((document) => document.uri === file.uri) && isWithinRoot(group.root, file.path)) {
                 this.dirtyRoots.add(group.key);
             }
@@ -96,14 +102,22 @@ export class LanguageSessions<Group extends LanguageGroup> {
         for (const key of dirty) if (!keys || keys.has(key)) this.dirtyRoots.delete(key);
         force ||= this.forcePending;
         if (!keys) this.forcePending = false;
-        const signature = (group: Group) => group.documents.map((document) => document.uri).sort().join('\n');
+        const signature = (group: Group) => group.selectorSignature ?? group.documents.map((document) => document.uri).sort().join('\n');
         const failures: unknown[] = [];
         for (const [key, current] of [...this.sessions]) {
             if (keys && !keys.has(key)) continue;
             const group = groups.get(key);
-            if (!group || force || dirty.has(key) || current.signature !== signature(group) || strict && !current.session.isRunning()) {
+            const documentSetChanged = !!group && (current.group.documents.length !== group.documents.length
+                || current.group.documents.some((document, index) => document.uri !== group.documents[index]?.uri));
+            // 稳定 selector 不能隐瞒工作区链接被重新指向的事实；新文档加入时
+            // 仅复核一次根身份，不重新解析原有文档或重启正常的根。
+            const rootChanged = !!group && documentSetChanged && current.signature === signature(group)
+                && (await realpath(group.root).catch(() => undefined)) !== current.root;
+            if (!group || force || dirty.has(key) || rootChanged || current.signature !== signature(group) || strict && !current.session.isRunning()) {
                 try { await this.stop(key, current.session); }
                 catch (error) { failures.push(error); }
+            } else {
+                current.group = group;
             }
         }
         if (failures.length) throw new AggregateError(failures, 'Some Teal language sessions could not be stopped.');

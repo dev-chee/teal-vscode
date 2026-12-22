@@ -1,4 +1,5 @@
 import { realpath } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
 import * as path from 'node:path';
 import { isWithinRoot } from './platform';
 
@@ -42,6 +43,8 @@ export async function resolveDocumentPaths(documents: readonly { path: string }[
 export class LanguagePaths {
     private readonly canonical = new Map<string, string>();
     private readonly editor = new Map<string, string>();
+    private readonly aliases = new Map<string, string[]>();
+    private readonly owned = new Set<string>();
 
     private constructor(private readonly root: string, private readonly canonicalRoot: string) {}
 
@@ -53,10 +56,55 @@ export class LanguagePaths {
         for (const [documentKey, document] of unique) {
             const canonical = resolved.has(documentKey) ? resolved.get(documentKey) ?? result.toCanonical(document)
                 : await realpath(document).catch(() => result.toCanonical(document));
-            result.canonical.set(documentKey, canonical);
-            if (!result.editor.has(key(canonical))) result.editor.set(key(canonical), document);
+            result.remember(documentKey, document, canonical);
         }
         return result;
+    }
+
+    private remember(documentKey: string, file: string, canonical: string): void {
+        this.canonical.set(documentKey, canonical);
+        const canonicalKey = key(canonical);
+        const aliases = this.aliases.get(canonicalKey);
+        if (aliases) aliases.push(file);
+        else this.aliases.set(canonicalKey, [file]);
+        if (!this.editor.has(canonicalKey)) this.editor.set(canonicalKey, file);
+    }
+
+    /** 新打开的文档在 didOpen 序列化前登记；已解析的初始快照不再次 I/O。 */
+    openDocument(file: string): void {
+        const documentKey = key(file);
+        let canonical = this.canonical.get(documentKey);
+        if (canonical === undefined) {
+            // 只解析新增文档一次。同步边界避免 didChange 或请求先于 didOpen
+            // 使用错误的链接 URI；批量初始文档仍使用异步并发快照。
+            try { canonical = realpathSync.native(file); }
+            catch { canonical = this.toCanonical(file); }
+            this.remember(documentKey, file, canonical);
+        }
+        const canonicalKey = key(canonical);
+        const previous = this.editor.get(canonicalKey);
+        if (!previous || !this.owned.has(key(previous))) this.editor.set(canonicalKey, file);
+        this.owned.add(documentKey);
+    }
+
+    closeDocument(file: string): void {
+        const documentKey = key(file);
+        const canonical = this.canonical.get(documentKey);
+        this.owned.delete(documentKey);
+        this.canonical.delete(documentKey);
+        if (canonical === undefined) return;
+        const canonicalKey = key(canonical);
+        const aliases = this.aliases.get(canonicalKey);
+        if (aliases) {
+            const index = aliases.findIndex(alias => key(alias) === documentKey);
+            if (index >= 0) aliases.splice(index, 1);
+            if (!aliases.length) this.aliases.delete(canonicalKey);
+        }
+        if (key(this.editor.get(canonicalKey) ?? '') !== documentKey) return;
+        this.editor.delete(canonicalKey);
+        // 仅检查同一个物理文件的别名，不扫描工作区所有打开文档。
+        const fallback = aliases?.find(alias => this.owned.has(key(alias))) ?? aliases?.[0];
+        if (fallback !== undefined) this.editor.set(canonicalKey, fallback);
     }
 
     toCanonical(file: string): string {
