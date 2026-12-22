@@ -8,9 +8,10 @@ import { pipeline } from 'node:stream/promises';
 import test from 'node:test';
 import { ZipFile } from 'yazl';
 import { retainPackages } from './cnb-artifacts.mjs';
-import { marketplaceTargets, pendingUploads, releaseIdentity, verifyExecutableTarget, verifyPackagedVsix } from './cnb-extension.mjs';
-import { cnbTargets, requireCnbContext, resolveSource, sourceAssets, sourceClient } from './cnb-source.mjs';
-import { distribution } from './toolchain-release.mjs';
+import { marketplaceTargets, pendingUploads, releaseIdentity, verifyExecutableTarget, verifyPackagedVsix, visitSourceGroups } from './cnb-extension.mjs';
+import { cnbTargets, cnbAssetTargets, cnbSourceAsset, cnbRustTarget, requireCnbContext, resolveSource, sourceAssets, sourceClient } from './cnb-source.mjs';
+import { elfFixture } from '../tests/helpers/toolchainFixture.cjs';
+import { verifyCnbToolchain } from '../src/toolchainExecutableCore.cjs';
 
 const head = 'a'.repeat(40);
 const fileHash = 'b'.repeat(64);
@@ -18,8 +19,8 @@ const tag = 'toolchain-v0.8.0';
 
 function fixture() {
     const assets = {}, rows = [];
-    for (const target of cnbTargets) {
-        const name = `teal-0.8.0-${distribution.targets[target].rustTarget}.${target.startsWith('win32-') ? 'zip' : 'tar.gz'}`;
+    for (const target of cnbAssetTargets) {
+        const name = `teal-0.8.0-${cnbRustTarget(target)}.${target.startsWith('win32-') ? 'zip' : 'tar.gz'}`;
         assets[target] = { archiveName: name, archiveAsset: name, archiveSha256: fileHash, receiptAsset: `teal-receipt-${target}-run-1.json`,
             receiptSha256: fileHash, pipelineId: `worker-${target}` };
         rows.push({ name, size: 40, hash_algo: 'sha256', hash_value: fileHash });
@@ -34,10 +35,22 @@ function fixture() {
     return { gitTag, provenance, release, annotations, resolve: () => sourceAssets(tag, gitTag, annotations(), release) };
 }
 
-test('CNB uses one pinned seven-platform Release with matching provenance, rejects incomplete and mixed snapshots', () => {
+test('CNB uses five assets for seven host VSIX targets and rejects incomplete or mixed snapshots', () => {
     const valid = fixture();
     assert.equal(cnbTargets.length, 7);
-    assert.deepEqual(Object.keys(valid.resolve().assets), cnbTargets);
+    assert.equal(cnbAssetTargets.length, 5);
+    const source = valid.resolve();
+    assert.deepEqual(Object.keys(source.assets), cnbAssetTargets);
+    for (const arch of ['x64', 'arm64']) {
+        const linux = `linux-${arch}`;
+        const alpine = `alpine-${arch}`;
+        assert.equal(cnbSourceAsset(source, linux), cnbSourceAsset(source, alpine));
+        assert.match(cnbSourceAsset(source, linux).name, /unknown-linux-musl/);
+        assert.equal(releaseIdentity(source, linux).source.assetTarget, linux);
+        assert.equal(releaseIdentity(source, alpine).source.assetTarget, linux);
+        assert.equal(releaseIdentity(source, alpine).target, alpine);
+        assert.equal(releaseIdentity(source, alpine).source.archiveSha256, releaseIdentity(source, linux).source.archiveSha256);
+    }
     for (const change of [
         f => f.release.assets.pop(),
         f => f.release.assets.push(f.release.assets[0]),
@@ -46,12 +59,37 @@ test('CNB uses one pinned seven-platform Release with matching provenance, rejec
         f => f.release.assets[0].hash_value = 'e'.repeat(64),
         f => f.provenance.artifacts['linux-armhf'] = f.provenance.artifacts['linux-x64'],
         f => delete f.provenance.artifacts['linux-arm64'],
+        f => f.provenance.artifacts['alpine-x64'] = f.provenance.artifacts['linux-x64'],
+        f => f.release.assets.push({ name: 'teal-0.8.0-x86_64-unknown-linux-gnu.tar.gz', size: 40 }),
+        f => {
+            const asset = f.provenance.artifacts['linux-x64'];
+            const row = f.release.assets.find(row => row.name === asset.archiveName);
+            row.name = asset.archiveName = asset.archiveAsset = asset.archiveName.replace('-linux-musl', '-linux-gnu');
+        },
     ]) {
         const broken = fixture();
         change(broken);
         assert.throws(broken.resolve);
     }
     assert.throws(() => sourceAssets('latest', valid.gitTag, valid.annotations(), valid.release));
+});
+
+test('packaging prepares five source groups once and visits seven distinct host VSIX targets', async () => {
+    const prepared = new Map();
+    const packages = new Map();
+    await visitSourceGroups(async assetTarget => {
+        assert.ok(!prepared.has(assetTarget));
+        const resource = { assetTarget };
+        prepared.set(assetTarget, resource);
+        return resource;
+    }, async (resource, target, assetTarget) => {
+        assert.equal(resource, prepared.get(assetTarget));
+        assert.ok(!packages.has(target));
+        packages.set(target, resource);
+    });
+    assert.deepEqual([...prepared.keys()], cnbAssetTargets);
+    assert.deepEqual([...packages.keys()].sort(), [...cnbTargets].sort());
+    for (const arch of ['x64', 'arm64']) assert.equal(packages.get(`linux-${arch}`), packages.get(`alpine-${arch}`));
 });
 
 test('package resolves CNB Latest, while publishing reopens only the exact tag recorded in its receipt', async () => {
@@ -145,19 +183,42 @@ test('cross-packaging checks binary architecture, not merely the archive label',
         await writeFile(file, pe);
         await verifyExecutableTarget(file, 'win32-arm64');
         await assert.rejects(verifyExecutableTarget(file, 'win32-x64'), /architecture/);
-        const elf = Buffer.alloc(64);
-        elf.writeUInt32BE(0x7f454c46, 0);
-        elf[4] = 2; elf[5] = 1;
-        elf.writeUInt16LE(62, 18);
-        await writeFile(file, elf);
+        await writeFile(file, elfFixture(62));
         await verifyExecutableTarget(file, 'alpine-x64');
+        await verifyExecutableTarget(file, 'linux-x64');
         await assert.rejects(verifyExecutableTarget(file, 'linux-arm64'), /architecture/);
+        for (const [arch, machine] of [['x64', 62], ['arm64', 183]]) {
+            await writeFile(file, elfFixture(machine, 2, 7n));
+            await verifyExecutableTarget(file, `linux-${arch}`); // 静态 PIE 重定位合法
+            await writeFile(file, elfFixture(machine, 3));
+            await assert.rejects(verifyExecutableTarget(file, `linux-${arch}`), /interpreter/);
+            for (const tag of [1n, 0x6ffffffen]) {
+                await writeFile(file, elfFixture(machine, 2, tag));
+                await assert.rejects(verifyExecutableTarget(file, `alpine-${arch}`), /external/);
+            }
+        }
         const mach = Buffer.alloc(64);
         mach.writeUInt32LE(0xfeedfacf, 0);
         mach.writeUInt32LE(0x0100000c, 4);
         await writeFile(file, mach);
         await verifyExecutableTarget(file, 'darwin-arm64');
         await assert.rejects(verifyExecutableTarget(file, 'linux-arm64'), /architecture/);
+    } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('new CNB metadata binds the version and musl triple to both Linux host labels', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'teal-cnb-static-metadata-'));
+    try {
+        await writeFile(path.join(root, 'tealc'), elfFixture(62));
+        const formats = { version: 2, buildVersion: '0.8.0', target: cnbRustTarget('linux-x64'), executableLayout: 'multicall-v1' };
+        await writeFile(path.join(root, 'toolchain.json'), JSON.stringify(formats));
+        await verifyCnbToolchain(root, 'linux-x64', tag);
+        await verifyCnbToolchain(root, 'alpine-x64', tag);
+        await assert.rejects(verifyCnbToolchain(root, 'linux-arm64', tag), /metadata/);
+        for (const change of [{ target: 'x86_64-unknown-linux-gnu' }, { buildVersion: '0.7.0' }, { executableLayout: 'legacy' }]) {
+            await writeFile(path.join(root, 'toolchain.json'), JSON.stringify({ ...formats, ...change }));
+            await assert.rejects(verifyCnbToolchain(root, 'linux-x64', tag), /metadata/);
+        }
     } finally { await rm(root, { recursive: true, force: true }); }
 });
 

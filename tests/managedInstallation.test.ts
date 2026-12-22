@@ -10,9 +10,8 @@ import type { ExtensionContext } from 'vscode';
 import { currentManagedToolchainTarget, installManagedToolchain, loadManagedToolchain, updateManagedToolchain } from '../src/managedToolchain';
 import { executableName, toolchainTargets } from '../src/platform';
 import { releaseAssetName } from '../src/toolchainDownloadCore';
-import { writeRuntimeFixture } from './helpers/toolchainFixture.cjs';
-import { cnbTargets } from '../src/cnbToolchainRelease.cjs';
-import distribution from '../src/toolchain-targets.json';
+import { elfFixture, writeRuntimeFixture } from './helpers/toolchainFixture.cjs';
+import { cnbAssetTargets, cnbAssetTarget, cnbRustTarget } from '../src/cnbToolchainRelease.cjs';
 
 const target = currentManagedToolchainTarget();
 assert.ok(target, 'installation regressions require a supported native host');
@@ -89,7 +88,7 @@ test('same extension installs and refreshes successive CNB releases, preserving 
                 const work = path.join(root, `archive-${marker}`);
                 const bundle = path.join(work, 'bundle');
                 await mkdir(bundle, { recursive: true });
-                const native = Buffer.alloc(80);
+                let native = Buffer.alloc(80);
                 const windows = target.startsWith('win32-');
                 const arm = target.endsWith('-arm64');
                 if (windows) {
@@ -101,12 +100,10 @@ test('same extension installs and refreshes successive CNB releases, preserving 
                     native.writeUInt32LE(0xfeedfacf);
                     native.writeUInt32LE(0x0100000c, 4);
                 } else {
-                    native.writeUInt32BE(0x7f454c46);
-                    native[4] = 2; native[5] = 1;
-                    native.writeUInt16LE(arm ? 183 : 62, 18);
+                    native = Buffer.from(elfFixture(arm ? 183 : 62));
                 }
                 const resources: Record<string, string | Buffer> = {
-                    [windows ? 'tealc.exe' : 'tealc']: native, 'toolchain.json': '{"executableLayout":"multicall-v1"}',
+                    [windows ? 'tealc.exe' : 'tealc']: native, 'toolchain.json': JSON.stringify({ version: 2, buildVersion: version, target: cnbRustTarget(target), executableLayout: 'multicall-v1' }),
                     'LICENSE.txt': 'fixture license', 'NOTICE.txt': 'fixture notice', 'runtime/config/config.toml': marker,
                     ...Object.fromEntries(['data', 'device', 'net', 'system'].map(name => [`runtime/packages/${name}/package.toml`, marker])),
                 };
@@ -126,8 +123,8 @@ test('same extension installs and refreshes successive CNB releases, preserving 
                 const sha256 = digest(bytes);
                 const tag_name = `toolchain-v${version}`;
                 const buildId = 'build-1';
-                const artifacts = Object.fromEntries(cnbTargets.map(platform => {
-                    const name = `teal-${version}-${distribution.targets[platform as keyof typeof distribution.targets].rustTarget}.${platform.startsWith('win32-') ? 'zip' : 'tar.gz'}`;
+                const artifacts = Object.fromEntries(cnbAssetTargets.map(platform => {
+                    const name = `teal-${version}-${cnbRustTarget(platform)}.${platform.startsWith('win32-') ? 'zip' : 'tar.gz'}`;
                     return [platform, { archiveName: name, archiveAsset: name, archiveSha256: sha256, receiptAsset: `teal-receipt-${platform}-${buildId}.json`, receiptSha256: sha256, pipelineId: `pipeline-${platform}` }];
                 }));
                 const assets = [...Object.values(artifacts).map(asset => ({ name: asset.archiveName, size: bytes.length })),
@@ -159,9 +156,11 @@ test('same extension installs and refreshes successive CNB releases, preserving 
             const options = { force: true, cnb: { readToken: async () => 'test-read-only', bundledVersion: 'toolchain-v0.8.0' } };
             const installed = await updateManagedToolchain(ctx, 'latest', target, options);
             assert.equal(installed?.release, 'toolchain-v0.8.0');
+            assert.equal(installed?.cnbStaticAsset, cnbAssetTarget(target));
             selected = second;
             const upgraded = await updateManagedToolchain(ctx, 'latest', target, options);
             assert.equal(upgraded?.release, 'toolchain-v0.9.0');
+            assert.equal(upgraded?.cnbStaticAsset, cnbAssetTarget(target));
             assert.equal(await readFile(path.join(upgraded!.directory, 'runtime/config/config.toml'), 'utf8'), '0.9.0');
             assert.notEqual(upgraded?.directory, installed?.directory);
             assert.equal(await loadManagedToolchain(ctx), upgraded?.directory);
@@ -174,6 +173,18 @@ test('same extension installs and refreshes successive CNB releases, preserving 
             denied = true;
             await assert.rejects(updateManagedToolchain(ctx, 'latest', target, options), /requires a read token/);
             assert.equal(await loadManagedToolchain(ctx), upgraded?.directory);
+            // 新缓存不能仅凭重写自洽清单把错误 Rust target 冒充经过验证的五资产合同。
+            const formatsPath = path.join(upgraded!.directory, 'toolchain.json');
+            const formats = JSON.parse(await readFile(formatsPath, 'utf8'));
+            const wrong = Buffer.from(JSON.stringify({ ...formats, target: 'wrong-target' }));
+            await writeFile(formatsPath, wrong);
+            const manifestPath = path.join(upgraded!.directory, 'manifest.json');
+            const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+            const item = manifest.files.find((file: { path: string }) => file.path === 'toolchain.json');
+            item.size = wrong.length;
+            item.sha256 = digest(wrong);
+            await writeFile(manifestPath, JSON.stringify(manifest));
+            assert.equal(await loadManagedToolchain(ctx), installed?.directory);
         } finally { await rm(root, { recursive: true, force: true }); }
     });
 

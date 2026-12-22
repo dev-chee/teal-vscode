@@ -2,7 +2,7 @@
 
 [![VS Code Marketplace](https://vsmarketplacebadges.dev/version/dev-chee.teal-vscode.svg)](https://marketplace.visualstudio.com/items?itemName=dev-chee.teal-vscode)
 
-为 Teal 提供本地语言服务、终端运行和源码调试，支持 **VS Code 1.91 或更新版本**。CNB 发布面向 Windows x64／ARM64、Linux glibc 与 Alpine musl 的 x64／ARM64，以及 macOS Apple Silicon。Linux ARMv7 和 Intel macOS 使用历史版本或本地工具链。WSL、Remote SSH、Dev Containers 和 Codespaces 使用远程宿主对应的工具链。
+为 Teal 提供本地语言服务、终端运行和源码调试，支持 **VS Code 1.91 或更新版本**。CNB 发布面向 Windows x64／ARM64、Linux（含 Alpine）的 x64／ARM64，以及 macOS Apple Silicon。同架构 Linux 与 Alpine VSIX 共用一个静态 musl 工具链，不依赖 glibc。Linux ARMv7 和 Intel macOS 使用历史版本或本地工具链。WSL、Remote SSH、Dev Containers 和 Codespaces 使用远程宿主对应的工具链。
 
 ## 安装与工具链
 
@@ -11,7 +11,7 @@
 选择适合当前扩展宿主的 VSIX，在 VS Code 中执行“扩展：从 VSIX 安装”。历史 VSIX 仍可在
 [GitLab Release](https://gitlab-ee.funplus.io/public-platform/teal-ai/teal-vscode/-/releases/permalink/latest) 中找到。
 
-`pnpm run package` 生成不内置工具链的通用开发包；用 `pnpm run package --target darwin-arm64` 可生成单个平台开发包。正式七平台打包见 [CNB 发布说明](PUBLISHING.md#cnb-发布)。
+`pnpm run package` 生成不内置工具链的通用开发包；用 `pnpm run package --target darwin-arm64` 可生成单个平台开发包。正式五个工具链资产、七平台 VSIX 打包见 [CNB 发布说明](PUBLISHING.md#cnb-发布)。
 
 受信任工作区优先使用本地工具链，或者按下文选择 CNB 包内工具链与旧版托管工具链。也可以先在 Teal 源码仓库构建：
 
@@ -33,7 +33,7 @@
 
 配置为空时，按 PATH 顺序寻找第一个完整工具链目录，不跨目录拼接版本。显式目录无效时直接提示，不回退 PATH。PATH 中的空项或相对目录不参与查找；变更系统 PATH 后需要重启 VSCode。
 
-**CNB VSIX**：如果没有显式目录或完整 PATH 工具链，默认 `latest` 会独立检查并安装 CNB 的最新正式工具链；
+**CNB VSIX**：上游每次正式发布只有五个工具链资产，Linux 与 Alpine 扩展宿主按架构选择同一个静态 musl 归档；Marketplace 仍按宿主分别匹配 VSIX 标识。如果没有显式目录或完整 PATH 工具链，默认 `latest` 会独立检查并安装 CNB 的最新正式工具链；
 **不用更新插件**。已有已校验版本或包内工具链时，打开文件不会等待网络。下载失败保留原可用版本，
 新语言服务启动失败时回退；旧 GitHub 缓存不会覆盖 CNB 工具链。
 

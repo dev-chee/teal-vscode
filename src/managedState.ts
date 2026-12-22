@@ -1,4 +1,5 @@
 import { isToolchainTarget, type ManagedToolchainTarget } from './platform';
+import { cnbAssetTarget, cnbTargets, sourceRepository, stableTag } from './cnbToolchainRelease.cjs';
 
 export interface ManagedState {
     directory: string;
@@ -7,6 +8,8 @@ export interface ManagedState {
     repository?: string;
     releaseId?: number;
     artifactIdentity?: string;
+    /** 新五资产 CNB 合同；旧代次没有此标记，仍可按历史合同离线恢复。 */
+    cnbStaticAsset?: string;
 }
 
 /** 缓存随宿主架构和 ABI 隔离；远程环境迁移后不能复用旧平台工具。 */
@@ -19,8 +22,12 @@ export function parseManagedState(value: unknown, hostTarget: ManagedToolchainTa
     if (state.releaseId !== undefined && (!Number.isSafeInteger(state.releaseId) || state.releaseId <= 0)) return undefined;
     if (state.artifactIdentity !== undefined && (typeof state.artifactIdentity !== 'string'
         || !/^[a-f0-9]{40}:[a-f0-9]{64}$/.test(state.artifactIdentity))) return undefined;
+    if (state.cnbStaticAsset !== undefined && (state.repository !== sourceRepository || !state.artifactIdentity
+        || !stableTag.test(state.release) || !cnbTargets.includes(state.target)
+        || state.cnbStaticAsset !== cnbAssetTarget(state.target))) return undefined;
     return { directory: state.directory, release: state.release, target: state.target,
         ...(state.repository === undefined ? {} : { repository: state.repository }),
         ...(state.releaseId === undefined ? {} : { releaseId: state.releaseId }),
-        ...(state.artifactIdentity === undefined ? {} : { artifactIdentity: state.artifactIdentity }) };
+        ...(state.artifactIdentity === undefined ? {} : { artifactIdentity: state.artifactIdentity }),
+        ...(state.cnbStaticAsset === undefined ? {} : { cnbStaticAsset: state.cnbStaticAsset }) };
 }

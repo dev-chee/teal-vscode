@@ -6,12 +6,12 @@ import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { open } from 'yauzl';
-import { verifyExecutableTarget } from '../src/toolchainExecutableCore.cjs';
+import { verifyCnbToolchain } from '../src/toolchainExecutableCore.cjs';
 export { verifyExecutableTarget } from '../src/toolchainExecutableCore.cjs';
 import { validateToolchainArchiveListing, validateToolchainArchiveTypes, verifyToolchainDistribution } from '../src/toolchainDistributionCore.cjs';
 import { stageBundledToolchain } from './bundled-toolchain.mjs';
 import { retainPackages } from './cnb-artifacts.mjs';
-import { cnbTargets, digest, extensionRepository, requireCnbContext, resolveSource, sourceClient, sourceRepository, stableTag, stableVersion } from './cnb-source.mjs';
+import { cnbTargets, cnbAssetTargets, cnbAssetTarget, cnbRustTarget, cnbSourceAsset, digest, extensionRepository, requireCnbContext, resolveSource, sourceClient, sourceRepository, stableTag, stableVersion } from './cnb-source.mjs';
 
 const output = path.resolve('target/cnb-vsix');
 const work = path.resolve('target/cnb-vsix-work');
@@ -31,10 +31,11 @@ async function fileDigest(file) {
 }
 
 export function releaseIdentity(source, target) {
-    const asset = source.assets[target];
+    const asset = cnbSourceAsset(source, target);
     return {
         repository: `https://cnb.cool/${sourceRepository}`, target, release: source.tag,
-        source: { kind: 'cnb', sha: source.sha, buildId: source.buildId, pipelineId: asset.pipelineId, archiveSha256: asset.sha256 },
+        source: { kind: 'cnb', sha: source.sha, buildId: source.buildId, pipelineId: asset.pipelineId, archiveSha256: asset.sha256,
+            assetTarget: cnbAssetTarget(target), rustTarget: cnbRustTarget(target) },
     };
 }
 
@@ -105,7 +106,7 @@ export async function verifyPackagedVsix(file, target, version, source, expected
     if (files.size) throw new Error('VSIX contains unexpected runtime files.');
 }
 
-async function prepareSource(client, source, target, tar) {
+export async function prepareSource(client, source, target, tar) {
     const area = path.join(work, target);
     const contents = path.join(area, 'contents');
     await mkdir(contents, { recursive: true });
@@ -125,8 +126,7 @@ async function prepareSource(client, source, target, tar) {
     if (!manifest.files.some(file => file.path === (target.startsWith('win32-') ? 'tealc.exe' : 'tealc'))) {
         throw new Error('CNB requires the single-file tealc distribution.');
     }
-    manifest.identity = releaseIdentity(source, target);
-    await writeFile(file, JSON.stringify(manifest));
+    await verifyCnbToolchain(verified, target, source.tag);
     await rm(archive);
     return { verified, manifest };
 }
@@ -140,7 +140,10 @@ async function readPackage() {
 }
 
 export async function createVerifiedVsix({ verified, manifest }, source, target, version, file, expectedExtension) {
-    await verifyExecutableTarget(path.join(verified, target.startsWith('win32-') ? 'tealc.exe' : 'tealc'), target);
+    await verifyCnbToolchain(verified, target, source.tag);
+    // 同一经过验证的归档可以生成 Linux 与 Alpine VSIX，但包身份必须匹配目标。
+    manifest = { ...manifest, identity: releaseIdentity(source, target) };
+    await writeFile(path.join(verified, 'manifest.json'), JSON.stringify(manifest));
     const { createVSIX } = await import('@vscode/vsce');
     const cleanup = await stageBundledToolchain(verified, target);
     try {
@@ -150,6 +153,16 @@ export async function createVerifiedVsix({ verified, manifest }, source, target,
     } finally { await cleanup(); }
 }
 
+/** 每个规范资产只能准备一次，按宿主生成对应的一个或两个 VSIX。 */
+export async function visitSourceGroups(prepare, visit) {
+    for (const assetTarget of cnbAssetTargets) {
+        const prepared = await prepare(assetTarget);
+        for (const target of cnbTargets.filter(target => cnbAssetTarget(target) === assetTarget)) {
+            await visit(prepared, target, assetTarget);
+        }
+    }
+}
+
 async function pack(source, client, version, head, buildId) {
     // 不复用上次输出，不删除开发者自己的 dist/toolchain。
     await mkdir(work);
@@ -157,17 +170,19 @@ async function pack(source, client, version, head, buildId) {
     run('scripts/build.mjs', ['--production']);
     const expectedExtension = await fileDigest('dist/extension.js');
     const files = {};
-    for (const target of cnbTargets) {
+    await visitSourceGroups(async assetTarget => {
         const tar = process.platform === 'win32' || process.platform === 'darwin' ? 'tar' : 'bsdtar';
-        const { verified, manifest } = await prepareSource(client, source, target, tar);
-        if (target === `${process.platform}-${process.arch}` && target === 'linux-x64') {
+        const { verified, manifest } = await prepareSource(client, source, assetTarget, tar);
+        if (assetTarget === `${process.platform}-${process.arch}` && assetTarget === 'linux-x64') {
             run('scripts/test.mjs', ['--toolchain'], { ...process.env, TEAL_TOOLCHAIN_PATH: verified,
                 TEAL_PACKAGE_PATHS: path.join(verified, 'runtime', 'packages') });
         }
+        return { verified, manifest };
+    }, async (prepared, target, assetTarget) => {
         const file = path.join(output, packageName(version, target));
-        files[target] = await createVerifiedVsix({ verified, manifest }, source, target, version, file, expectedExtension);
-        console.log(`Verified ${target}: ${files[target]}`);
-    }
+        files[target] = await createVerifiedVsix(prepared, source, target, version, file, expectedExtension);
+        console.log(`Verified ${target} from ${assetTarget}: ${files[target]}`);
+    });
     await writeFile(receipt, JSON.stringify({ formatVersion: 1, head, buildId, version, source, files }, null, 2) + '\n', { flag: 'wx' });
 }
 
@@ -280,7 +295,7 @@ async function main() {
     const buildId = process.env.CNB_BUILD_ID;
     if (action === 'package') {
         if (!process.env.CNB_TOKEN?.trim()) throw new Error('CNB_TOKEN is required to retain the verified packages.');
-        // 每次构建重新发现发布；一个构建内七个包只能使用同一个已核验快照。
+        // 每次构建重新发现发布；七个 VSIX 共用同一已核验的五资产快照。
         const source = await resolveSource(client);
         await pack(source, client, version, head, buildId);
         const name = `teal-vscode-${version}-${buildId}.tar.gz`;

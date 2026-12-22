@@ -6,6 +6,8 @@ const { createHash } = require('node:crypto');
 const path = require('node:path');
 const distribution = require('./toolchain-targets.json');
 const { MULTICALL_LAYOUT, readExecutableLayout } = require('./toolchainLayout.cjs');
+const { cnbAssetTarget, cnbRustTarget, cnbTargets } = require('./cnbToolchainRelease.cjs');
+const { verifyCnbToolchain } = require('./toolchainExecutableCore.cjs');
 // 同一份完整性清单覆盖所有工具入口。
 const companionTools = ['teal-fmt', 'teal-lsp', 'teal-dap'];
 const languageReleaseFiles = ['LICENSE.txt', 'NOTICE.txt',
@@ -283,10 +285,16 @@ async function readToolchainIdentity(directory, target) {
         && /^[a-f0-9]{40}$/.test(source.sha) && /^[a-f0-9]{64}$/.test(source.archiveSha256)
         && /^[a-zA-Z0-9_.-]{1,128}$/.test(source.buildId) && typeof source.buildId === 'string'
         && /^[a-zA-Z0-9_.-]{1,128}$/.test(source.pipelineId) && typeof source.pipelineId === 'string'
-        && !['linux-armhf', 'darwin-x64'].includes(target);
+        && cnbTargets.includes(target);
+    // 已安装的七目标 CNB VSIX 保留原离线身份；新五资产 VSIX 必须记录规范资产和实际 musl 目标。
+    const newCnbContract = cnb && (source.assetTarget !== undefined || source.rustTarget !== undefined);
+    if (newCnbContract && (source.assetTarget !== cnbAssetTarget(target) || source.rustTarget !== cnbRustTarget(target))) {
+        throw new Error('CNB bundled toolchain asset target does not match the extension host.');
+    }
     if (identity?.target !== target || !published && !gitlab && !cnb) {
         throw new Error('Missing or invalid toolchain release identity.');
     }
+    if (newCnbContract) await verifyCnbToolchain(directory, target, identity.release);
     return { repository: String(identity.repository), target: String(identity.target), release: String(identity.release), ...(cnb ? { provider: 'cnb' } : {}) };
 }
 

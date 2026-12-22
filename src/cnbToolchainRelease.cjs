@@ -1,8 +1,27 @@
 const { downloadVerifiedAsset, maxAssetBytes } = require('./toolchainTransferCore.cjs');
-const distribution = require('./toolchain-targets.json');
 const sourceRepository = 'teal-si/teal-lang';
 const apiOrigin = 'https://api.cnb.cool';
-const cnbTargets = Object.freeze(Object.keys(distribution.targets).filter(target => !['linux-armhf', 'darwin-x64'].includes(target)));
+// Marketplace 仍区分 Linux 与 Alpine 扩展宿主；新 CNB 工具链不再按 libc 重复发布。
+// 旧 GitHub/GitLab 合同保留在 toolchain-targets.json，禁止把旧 GNU 归档冒充新 musl 归档。
+const cnbRustTargets = Object.freeze({
+    'win32-x64': 'x86_64-pc-windows-msvc',
+    'win32-arm64': 'aarch64-pc-windows-msvc',
+    'linux-x64': 'x86_64-unknown-linux-musl',
+    'linux-arm64': 'aarch64-unknown-linux-musl',
+    'darwin-arm64': 'aarch64-apple-darwin',
+});
+const cnbAssetTargets = Object.freeze(Object.keys(cnbRustTargets));
+const cnbTargets = Object.freeze([...cnbAssetTargets, 'alpine-x64', 'alpine-arm64']);
+function cnbAssetTarget(target) {
+    if (!cnbTargets.includes(target)) throw new Error(`Unknown CNB target: ${target}.`);
+    return target.startsWith('alpine-') ? target.replace('alpine-', 'linux-') : target;
+}
+function cnbRustTarget(target) {
+    return cnbRustTargets[cnbAssetTarget(target)];
+}
+function cnbSourceAsset(source, target) {
+    return source.assets[cnbAssetTarget(target)];
+}
 const sha = /^[a-f0-9]{40}$/;
 const digest = /^[a-f0-9]{64}$/;
 const id = /^[a-zA-Z0-9_.-]{1,128}$/;
@@ -57,8 +76,8 @@ function sourceAssets(tag, gitTag, annotations, release) {
         || record.repository !== sourceRepository || record.version !== version || record.refName !== 'main'
         || !id.test(record.buildId ?? '') || !id.test(record.verificationPipelineId ?? '')
         || record.verificationAsset !== `teal-verification-${record.buildId}.tar.gz` || !digest.test(record.verificationSha256 ?? '')
-        || Object.keys(record.artifacts ?? {}).sort().join() !== [...cnbTargets].sort().join()) {
-        throw new Error('CNB tag provenance does not match the seven-platform toolchain contract.');
+        || Object.keys(record.artifacts ?? {}).sort().join() !== [...cnbAssetTargets].sort().join()) {
+        throw new Error('CNB tag provenance does not match the five-asset static Linux toolchain contract.');
     }
     if (release?.tag_name !== tag || !release.id || release.draft === true || release.prerelease === true
         || (release.tag_commitish != null && ![tag, commit, `refs/tags/${tag}`].includes(release.tag_commitish))
@@ -72,9 +91,9 @@ function sourceAssets(tag, gitTag, annotations, release) {
     }
     const validSize = size => Number.isSafeInteger(size) && size > 0 && size <= maxAssetBytes;
     if (!validSize(nameRows.get(`teal-manual-${version}.tar.gz`)?.size)) throw new Error('CNB source Release is missing the manual attachment.');
-    const assets = Object.fromEntries(cnbTargets.map(target => {
+    const assets = Object.fromEntries(cnbAssetTargets.map(target => {
         const input = record.artifacts[target];
-        const name = `teal-${version}-${distribution.targets[target].rustTarget}.${target.startsWith('win32-') ? 'zip' : 'tar.gz'}`;
+        const name = `teal-${version}-${cnbRustTarget(target)}.${target.startsWith('win32-') ? 'zip' : 'tar.gz'}`;
         const row = nameRows.get(name);
         if (input?.archiveName !== name || input.archiveAsset !== name || !digest.test(input.archiveSha256 ?? '')
             || input.receiptAsset !== `teal-receipt-${target}-${record.buildId}.json` || !digest.test(input.receiptSha256 ?? '')
@@ -84,6 +103,10 @@ function sourceAssets(tag, gitTag, annotations, release) {
         }
         return [target, { name, sha256: input.archiveSha256, size: row.size, pipelineId: input.pipelineId }];
     }));
+    const expectedNames = new Set(Object.values(assets).map(asset => asset.name));
+    if ([...nameRows.keys()].some(name => name.startsWith(`teal-${version}-`) && /\.(zip|tar\.gz)$/.test(name) && !expectedNames.has(name))) {
+        throw new Error('CNB source Release contains an unexpected toolchain archive.');
+    }
     return { tag, sha: commit, buildId: record.buildId, assets };
 }
 
@@ -97,4 +120,4 @@ async function resolveSource(client, selector = 'latest') {
     return sourceAssets(tag, gitTag, annotations, release);
 }
 
-module.exports = { sourceRepository, apiOrigin, cnbTargets, sha, digest, stableVersion, stableTag, sourceClient, sourceAssets, resolveSource };
+module.exports = { sourceRepository, apiOrigin, cnbTargets, cnbAssetTargets, cnbAssetTarget, cnbRustTarget, cnbSourceAsset, sha, digest, stableVersion, stableTag, sourceClient, sourceAssets, resolveSource };

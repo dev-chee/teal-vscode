@@ -12,8 +12,8 @@ import { inspectToolchain, isCompleteToolchain, toolNames } from './toolchain';
 import { validateToolchainArchiveTypes, verifyToolchainDistribution } from './toolchainDistributionCore.cjs';
 import { compareToolchainVersions } from './toolchainReleaseCore.cjs';
 import { downloadVerifiedAsset } from './toolchainTransferCore.cjs';
-import { cnbTargets, resolveSource, sourceClient, sourceRepository } from './cnbToolchainRelease.cjs';
-import { verifyExecutableTarget } from './toolchainExecutableCore.cjs';
+import { cnbTargets, cnbAssetTarget, cnbSourceAsset, resolveSource, sourceClient, sourceRepository } from './cnbToolchainRelease.cjs';
+import { verifyCnbToolchain } from './toolchainExecutableCore.cjs';
 import distribution from './toolchain-targets.json';
 import { withManagedLock } from './managedLock';
 
@@ -106,6 +106,7 @@ async function readManagedState(context: ManagedToolchainStorage, release = 'lat
         const toolchain = await inspectToolchain(value.directory);
         if (!isCompleteToolchain(toolchain) || excludedDirectories.has(toolchain.directory)) continue;
         await verifyToolchainDistribution(toolchain.directory, value.target);
+        if (value.cnbStaticAsset) await verifyCnbToolchain(toolchain.directory, value.target, value.release);
         return { ...value, directory: toolchain.directory };
     } catch { /* 失败代次或损坏缓存不能阻止恢复较旧的已校验安装。 */ }
     return undefined;
@@ -199,7 +200,7 @@ async function installLocked(
         if (existing) return existing;
         throw new Error('The current CNB Release is older than the bundled toolchain; refusing to downgrade.');
     }
-    const cnbAsset = cnbRelease?.assets[target];
+    const cnbAsset = cnbRelease ? cnbSourceAsset(cnbRelease, target) : undefined;
     const githubAsset = githubRelease?.assets.find(asset => asset.name === releaseAssetName(target));
     const archiveName = cnbAsset?.name ?? githubAsset?.name;
     if (!archiveName) throw new Error(`The release ${tag} does not contain a verified archive for ${target}.`);
@@ -217,7 +218,7 @@ async function installLocked(
     // 每次安装独立成代，避免修复同标签时删除仍被其他窗口或进程使用的目录。
     const finalDirectory = path.join(root, 'installations', `${target}-${installationId}`);
     const state: ManagedState = { directory: finalDirectory, release: tag, target, repository,
-        ...(artifactIdentity ? { artifactIdentity } : { releaseId: githubRelease?.id }) };
+        ...(artifactIdentity ? { artifactIdentity, cnbStaticAsset: cnbAssetTarget(target) } : { releaseId: githubRelease?.id }) };
     let retainedDirectories = new Set<string>();
     let publicationAttempted = false;
     let committed = false;
@@ -239,7 +240,7 @@ async function installLocked(
         if (!toolchainRoot) throw new Error(`The downloaded release did not contain a complete Teal toolchain (${toolNames.join(', ')}).`);
         // 完成与 CI 相同的分发校验后，才允许替换目录和发布 current.json。
         await verifyToolchainDistribution(toolchainRoot, target);
-        if (client) await verifyExecutableTarget(path.join(toolchainRoot, target.startsWith('win32-') ? 'tealc.exe' : 'tealc'), target);
+        if (client) await verifyCnbToolchain(toolchainRoot, target, tag);
         await checkCommit(options);
         await mkdir(path.dirname(finalDirectory), { recursive: true });
         await rename(toolchainRoot, finalDirectory);
