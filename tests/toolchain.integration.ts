@@ -9,24 +9,16 @@ import test from 'node:test';
 import { runArguments } from '../src/configuration';
 import { prepareDebugConfiguration } from '../src/debugOptions';
 import { LanguageSessions, type LanguageGroup } from '../src/languageSessions';
-import { isLanguageCli, resolveToolchain, toolchainInvocation } from '../src/toolchain';
+import { resolveToolchain, toolchainInvocation } from '../src/toolchain';
 import { languageServerEnvironment, releaseLanguageServerExecutable, stageLanguageServerExecutable } from '../src/languageServerExecutable';
 import { launchLanguageServer } from '../src/languageServerProcess';
 import { ProtocolPeer } from './helpers/protocolPeer';
+import { ordinaryLanguageCli } from './helpers/toolchainContract';
 
 const toolchain = process.env.TEAL_TOOLCHAIN_PATH;
 assert.ok(toolchain, 'Set TEAL_TOOLCHAIN_PATH to rebuilt native Teal executables');
 const document = (file: string) => ({ path: file, uri: pathToFileURL(file).toString() });
-/** 0.7.0 is the standalone-language predecessor of multicall: four executables,
- * but ordinary-language CLI semantics. Desktop-host tools retain their separate contract. */
-async function ordinaryLanguageCli(cli: string): Promise<boolean> {
-    if (isLanguageCli(cli)) return true;
-    const metadata = await readFile(path.join(path.dirname(cli), 'toolchain.json'), 'utf8')
-        .then(value => JSON.parse(value), () => undefined);
-    return metadata?.buildVersion === '0.7.0'
-        && metadata.version === 2 && Number.isInteger(metadata.nativeProgram)
-        && Number.isInteger(metadata.nativeModuleIr);
-}
+
 
 test('CLI receives generated run arguments, Unicode arguments and synchronous terminal input', async () => {
     const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-cli-integration-')));

@@ -8,7 +8,8 @@ import Mocha from 'mocha';
 import * as vscode from 'vscode';
 import { DebugConfigurations } from '../src/execution';
 import { isWithinRoot } from '../src/platform';
-import { isLanguageCli, resolveToolchain, toolchainInvocation } from '../src/toolchain';
+import { resolveToolchain, toolchainInvocation } from '../src/toolchain';
+import { ordinaryLanguageCli } from './helpers/toolchainContract';
 import { waitForWatcher } from './watcherReadiness';
 
 export function run(): Promise<void> {
@@ -19,7 +20,7 @@ export function run(): Promise<void> {
 
     suite('Teal extension host', () => {
         async function selectedLanguageToolchain(): Promise<boolean> {
-            return isLanguageCli((await resolveToolchain(process.env.TEAL_TOOLCHAIN_PATH!)).tools.teal ?? '');
+            return ordinaryLanguageCli((await resolveToolchain(process.env.TEAL_TOOLCHAIN_PATH!)).tools.teal ?? '');
         }
 
         async function waitFor<T>(action: () => Promise<T | undefined>, message: string, timeoutMs = 12_000): Promise<T> {
