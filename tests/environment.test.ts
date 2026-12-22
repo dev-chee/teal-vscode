@@ -191,3 +191,23 @@ for (const change of ['release', 'path', 'missing release'] as const) {
         }
     });
 }
+
+test('a PATH installation appearing during fallback preparation takes priority', async t => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-environment-path-appears-')));
+    const searchPath = process.env.PATH;
+    t.after(async () => {
+        process.env.PATH = searchPath;
+        environment.setManagedToolchainProvider(undefined);
+        environment.setBundledToolchainProvider(undefined);
+        await rm(root, { recursive: true, force: true });
+    });
+    const local = path.join(root, 'local'), managed = path.join(root, 'managed');
+    await mkdir(local); await mkdir(managed);
+    await writeLocalToolchain(managed);
+    process.env.PATH = local;
+    environment.setManagedToolchainProvider(async () => {
+        await writeLocalToolchain(local);
+        return managed;
+    });
+    assert.equal(await environment.executable('teal'), path.join(local, executableName('teal')));
+});

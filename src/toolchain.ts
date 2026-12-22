@@ -21,7 +21,12 @@ export interface Toolchain {
 
 export async function inspectToolchain(directory: string): Promise<Toolchain | undefined> {
     const canonical = await realpath(directory).catch(() => undefined);
-    if (!canonical || !(await stat(canonical).catch(() => undefined))?.isDirectory()) return undefined;
+    if (!canonical) return undefined;
+    return inspectCanonicalToolchain(canonical);
+}
+
+async function inspectCanonicalToolchain(canonical: string): Promise<Toolchain | undefined> {
+    if (!(await stat(canonical).catch(() => undefined))?.isDirectory()) return undefined;
     const layout = await readExecutableLayout(canonical);
     const tools: Toolchain['tools'] = {};
     const roles: readonly ToolName[] = layout === MULTICALL_LAYOUT ? ['teal'] : toolNames;
@@ -71,13 +76,33 @@ export async function resolveToolchain(configuredPath: string, searchPath = proc
         if (!isCompleteToolchain(result)) throw new Error(`Toolchain directory does not contain all four Teal executables or a marked multicall tealc: ${configuredPath}`);
         return result;
     }
-    for (const value of searchPath.split(path.delimiter)) {
-        const directory = value.trim().replace(/^"(.*)"$/, '$1');
-        // 空或相对 PATH 项会依赖工作目录，不用于自动启动进程。
-        if (!path.isAbsolute(directory)) continue;
-        const candidate = await inspectToolchain(directory).catch(() => undefined);
-        if (!candidate) continue;
-        if (isCompleteToolchain(candidate)) return candidate;
+    // 完整工具链必有 CLI。先筛除无关 PATH 目录，限制并发且保留原搜索顺序。
+    // 不缓存探测结果，新安装或修复的工具链在下次调用即可取得优先级。
+    const directories = searchPath.split(path.delimiter)
+        .map(value => value.trim().replace(/^"(.*)"$/, '$1'))
+        // 空或相对 PATH 项依赖工作目录。
+        .filter(directory => path.isAbsolute(directory));
+    // 首项已是完整工具链时，无需对其他目录发起 IO。
+    if (directories.length) {
+        const first = await inspectToolchain(directories[0]).catch(() => undefined);
+        if (isCompleteToolchain(first)) return first;
+    }
+    const batchSize = 8;
+    for (let start = 1; start < directories.length; start += batchSize) {
+        const probes = directories.slice(start, start + batchSize).map(async directory => {
+            const canonical = await realpath(directory).catch(() => undefined);
+            if (!canonical) return undefined;
+            const cliFiles = await Promise.all(['tealc', 'teal'].map(stem =>
+                stat(path.join(canonical, executableName(stem))).catch(() => undefined)));
+            return cliFiles.some(info => info?.isFile()) ? canonical : undefined;
+        });
+        for (const probe of probes) {
+            const canonical = await probe;
+            if (!canonical) continue;
+            // 预筛选不取代完整校验，仍按布局验证全部必需工具。
+            const candidate = await inspectCanonicalToolchain(canonical).catch(() => undefined);
+            if (isCompleteToolchain(candidate)) return candidate;
+        }
     }
     throw new Error('No Teal toolchain found. Set teal.toolchain.path to a complete Teal toolchain directory.');
 }

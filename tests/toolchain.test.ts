@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
+import fsPromises from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
@@ -101,6 +102,11 @@ test('Linux ignores Windows executables and files without execute permission', {
         await assert.rejects(resolveToolchain(root), /does not contain all four Teal executables/);
         await chmod(path.join(root, 'teal'), 0o755);
         assert.equal((await resolveToolchain(root)).tools.teal, path.join(root, 'teal'));
+        await chmod(path.join(root, 'teal'), 0o644);
+        const searchPath = [path.join(root, 'missing'), root].join(path.delimiter);
+        await assert.rejects(resolveToolchain('', searchPath), /No Teal toolchain/);
+        await chmod(path.join(root, 'teal'), 0o755);
+        assert.equal((await resolveToolchain('', searchPath)).tools.teal, path.join(root, 'teal'));
     } finally {
         await rm(root, { recursive: true, force: true });
     }
@@ -151,4 +157,82 @@ test('a marked source install resolves all roles to one tealc without probing ot
     await rm(expected);
     await tools(directory, ['teal']);
     await assert.rejects(resolveToolchain(directory, foreign), /marked multicall tealc/);
+});
+
+test('batched PATH discovery preserves ordered selection and detects changes without caching', async t => {
+    const root = await fixture('batched-path');
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const directories = Array.from({ length: 20 }, (_, index) => path.join(root, String(index)));
+    await Promise.all(directories.map(directory => mkdir(directory)));
+    await tools(directories[2], ['tealc', ...toolNames.slice(1)]);
+    await writeFile(path.join(directories[2], 'toolchain.json'), '{"executableLayout":"unknown"}');
+    await tools(directories[5], ['teal']);
+    await tools(directories[9], ['tealc']);
+    await writeFile(path.join(directories[9], 'toolchain.json'), '{"executableLayout":"multicall-v1"}');
+    await tools(directories[10], toolNames);
+    await tools(directories[17], toolNames);
+    const searchPath = directories.join(path.delimiter);
+    assert.equal((await resolveToolchain('', searchPath)).directory, directories[9]);
+    await tools(directories[5], toolNames);
+    assert.equal((await resolveToolchain('', searchPath)).directory, directories[5]);
+    await rm(path.join(directories[5], executableName('teal')));
+    await rm(path.join(directories[9], executableName('tealc')));
+    assert.equal((await resolveToolchain('', searchPath)).directory, directories[10]);
+});
+
+test('batched PATH discovery resolves a linked toolchain directory canonically', async t => {
+    const root = await fixture('linked-path');
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const directory = path.join(root, 'real');
+    const alias = path.join(root, 'alias');
+    await tools(directory, toolNames);
+    await symlink(directory, alias, process.platform === 'win32' ? 'junction' : 'dir');
+    const searchPath = [path.join(root, 'missing'), alias].join(path.delimiter);
+    assert.deepEqual(await resolveToolchain('', searchPath), await resolveToolchain(directory));
+});
+
+test('a later PATH probe may finish first but cannot overtake the earlier candidate', { timeout: 5000 }, async t => {
+    const root = await fixture('ordered-probes');
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const early = path.join(root, 'early'), late = path.join(root, 'late');
+    await tools(early, toolNames); await tools(late, toolNames);
+    const original = fsPromises.realpath;
+    let allowEarly!: () => void, laterFinished!: () => void;
+    const waiting = new Promise<void>(resolve => { allowEarly = resolve; });
+    const entered = new Promise<void>(resolve => { laterFinished = resolve; });
+    t.mock.method(fsPromises, 'realpath', async (file: Parameters<typeof original>[0]) => {
+        if (file === early) await waiting;
+        const result = await original(file);
+        if (file === late) laterFinished();
+        return result;
+    });
+    const searchPath = [path.join(root, 'missing'), early, late].join(path.delimiter);
+    const pending = resolveToolchain('', searchPath);
+    await entered;
+    allowEarly();
+    assert.equal((await pending).directory, early);
+});
+
+test('a valid earlier PATH candidate need not wait for unrelated later I/O', async t => {
+    const root = await fixture('early-return');
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const early = path.join(root, 'early'), late = path.join(root, 'late');
+    await tools(early, toolNames); await mkdir(late);
+    const original = fsPromises.realpath;
+    let allowLate!: () => void;
+    const waiting = new Promise<void>(resolve => { allowLate = resolve; });
+    t.mock.method(fsPromises, 'realpath', async (file: Parameters<typeof original>[0]) => {
+        if (file === late) await waiting;
+        return original(file);
+    });
+    try {
+        const searchPath = [path.join(root, 'missing'), early, late].join(path.delimiter);
+        const timeout = AbortSignal.timeout(2000);
+        const stalled = new Promise<never>((_resolve, reject) => {
+            timeout.addEventListener('abort', () => reject(new Error('unrelated PATH I/O blocked selection')), { once: true });
+        });
+        assert.equal((await Promise.race([resolveToolchain('', searchPath), stalled])).directory, early);
+    } finally {
+        allowLate();
+    }
 });
