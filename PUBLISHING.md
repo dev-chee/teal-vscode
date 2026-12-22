@@ -28,6 +28,22 @@
 只有保留相同构建工作区才可重试该发布阶段。若 CNB 重试不给原文件，由发布负责人核对冻结的附件后
 通过 Marketplace 后台补传缺失目标，不启动新构建覆盖原版本。
 
+### 无 CNB 构建额度时的本地兼容验收
+
+可从 [Teal 0.7.0 发行页](https://cnb.cool/teal-si/teal-lang/-/releases/tag/toolchain-v0.7.0)
+下载当前宿主对应的正式归档。在核对发行摘要、安全解压及清单中全部文件摘要后，将测试环境指向该目录：
+
+```powershell
+$env:TEAL_TOOLCHAIN_PATH = 'C:\path\to\teal-0.7.0-x86_64-pc-windows-msvc'
+$env:TEAL_PACKAGE_PATHS = Join-Path $env:TEAL_TOOLCHAIN_PATH 'runtime\packages'
+pnpm run test:unit
+pnpm run test:toolchain
+```
+
+0.7.0 的独立语言发行包含四个 EXE（Unix 为四个可执行文件）、许可文件和标准包，
+并非旧桌面宿主发行。原生测试使用普通语言 CLI/DAP 合同，不传旧宿主的权限文件参数；
+单可执行文件 multicall 专属用例只在真实 multicall 工具链上验收。此路径只用于本地开发回归，
+不改变正式 CNB 打包的最新七平台来源、架构、清单和摘要校验，不生成发布回执、不上架。
 ### CNB 首次配置
 
 在私有的 `teal-si/teal-vscode-deploy-secrets` 仓库 `main` 上配置流水线引用的两个文件；

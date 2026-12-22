@@ -17,6 +17,16 @@ import { ProtocolPeer } from './helpers/protocolPeer';
 const toolchain = process.env.TEAL_TOOLCHAIN_PATH;
 assert.ok(toolchain, 'Set TEAL_TOOLCHAIN_PATH to rebuilt native Teal executables');
 const document = (file: string) => ({ path: file, uri: pathToFileURL(file).toString() });
+/** 0.7.0 is the standalone-language predecessor of multicall: four executables,
+ * but ordinary-language CLI semantics. Desktop-host tools retain their separate contract. */
+async function ordinaryLanguageCli(cli: string): Promise<boolean> {
+    if (isLanguageCli(cli)) return true;
+    const metadata = await readFile(path.join(path.dirname(cli), 'toolchain.json'), 'utf8')
+        .then(value => JSON.parse(value), () => undefined);
+    return metadata?.buildVersion === '0.7.0'
+        && metadata.version === 2 && Number.isInteger(metadata.nativeProgram)
+        && Number.isInteger(metadata.nativeModuleIr);
+}
 
 test('CLI receives generated run arguments, Unicode arguments and synchronous terminal input', async () => {
     const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-cli-integration-')));
@@ -26,7 +36,7 @@ test('CLI receives generated run arguments, Unicode arguments and synchronous te
         const teal = resolved.tools.teal;
         assert.ok(teal);
         const program = path.join(root, '中文 with spaces.tl');
-        const current = isLanguageCli(teal);
+        const current = await ordinaryLanguageCli(teal);
         const installedPackages = path.join(toolchain, 'runtime/packages');
         const runtimePackages = await access(installedPackages).then(() => installedPackages,
             () => path.resolve(toolchain, '../../packages'));
@@ -97,7 +107,7 @@ test('normalized launch options reach real DAP and support stop, stack trace and
         const program = path.join(root, 'main.tl');
         await writeFile(program, 'task main() -> i32 { let value = 1; print(value); return 0; }\n');
         await writeFile(path.join(root, 'permissions.toml'), '[permissions]\nrules = []\n');
-        const current = isLanguageCli((await resolveToolchain(toolchain)).tools.teal ?? '');
+        const current = await ordinaryLanguageCli((await resolveToolchain(toolchain)).tools.teal ?? '');
         const options = current ? {} : { permissionFile: 'permissions.toml' };
         const config = await prepareDebugConfiguration({ type: 'teal', request: 'launch', name: 'probe', program, ...options, stopOnEntry: true }, { baseDirectory: root, documents: [] });
         await peer.response(peer.dap('initialize', { adapterID: 'teal', supportsRunInTerminalRequest: true }));

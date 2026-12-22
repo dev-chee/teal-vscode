@@ -425,3 +425,37 @@ test('multicall marker binds one physical tealc and cannot weaken manifest check
         await assert.rejects(verifyToolchainDistribution(root, target), /physical Teal tools disagree/);
     }
 });
+
+test('standalone language 0.7 layout validates all four tools and language resources without desktop files', async t => {
+    const root = await mkdtemp(path.join(tmpdir(), 'teal-language-legacy-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const names = ['teal.exe', 'teal-fmt.exe', 'teal-lsp.exe', 'teal-dap.exe', 'toolchain.json',
+        'LICENSE.txt', 'NOTICE.txt', 'runtime/config/config.toml',
+        ...['data', 'device', 'net', 'system'].map(name => `runtime/packages/${name}/package.toml`)];
+    const records = [];
+    for (const name of names) {
+        const contents = name === 'toolchain.json' ? '{"version":2,"buildVersion":"0.7.0"}' : name;
+        await mkdir(path.dirname(path.join(root, name)), { recursive: true });
+        await writeFile(path.join(root, name), contents);
+        records.push({ path: name, size: Buffer.byteLength(contents), sha256: createHash('sha256').update(contents).digest('hex') });
+    }
+    const save = (files, formatVersion = 3) => writeFile(path.join(root, 'manifest.json'), JSON.stringify({ formatVersion, files }));
+    const listing = files => ['bundle/manifest.json', ...files.map(name => `bundle/${name}`)].join('\n');
+    await save(records);
+    assert.doesNotThrow(() => validateToolchainArchiveListing(listing(names), 'win32-x64'));
+    assert.equal(await verifyToolchainDistribution(root, 'win32-x64'), await realpath(root));
+    for (const missing of ['LICENSE.txt', 'NOTICE.txt', 'teal-dap.exe', 'runtime/packages/system/package.toml']) {
+        assert.throws(() => validateToolchainArchiveListing(listing(names.filter(name => name !== missing)), 'win32-x64'), /Incomplete Teal Language/);
+        await save(records.filter(entry => entry.path !== missing));
+        await assert.rejects(verifyToolchainDistribution(root, 'win32-x64'), /Missing toolchain executable or release metadata/);
+    }
+    for (const extra of ['runtime/packages/system/src/Cargo.toml', 'runtime/packages/system/src/compiler.rs',
+        'runtime/packages/system/src/../other.tl', 'desktop/install.sh', 'tealc.exe']) {
+        assert.throws(() => validateToolchainArchiveListing(listing([...names, extra]), 'win32-x64'));
+    }
+    await save(records, 1);
+    await assert.rejects(verifyToolchainDistribution(root, 'win32-x64'), /Invalid Teal Language distribution manifest version/);
+    await save(records);
+    await writeFile(path.join(root, 'teal-dap.exe'), 'tampered');
+    await assert.rejects(verifyToolchainDistribution(root, 'win32-x64'), /digest mismatch/i);
+});
