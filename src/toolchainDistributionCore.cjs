@@ -296,7 +296,8 @@ async function readToolchainIdentity(directory, target) {
         throw new Error('Missing or invalid toolchain release identity.');
     }
     if (newCnbContract) await verifyCnbToolchain(directory, target, identity.release);
-    return { repository: String(identity.repository), target: String(identity.target), release: String(identity.release), ...(cnb ? { provider: 'cnb' } : {}) };
+    return { repository: String(identity.repository), target: String(identity.target), release: String(identity.release), ...(cnb ? { provider: 'cnb' } : {}),
+        ...(newCnbContract ? { artifactIdentity: `${source.sha}:${source.archiveSha256}` } : {}) };
 }
 
 module.exports = { validateToolchainArchiveListing, validateToolchainArchiveTypes, verifyToolchainDistribution, readToolchainIdentity };

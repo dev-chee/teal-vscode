@@ -21,8 +21,15 @@ export async function saveProgram(program: string, documents: readonly SourceDoc
     const candidates = documents.filter(item => item.uri.scheme === 'file' && !item.isClosed);
     let document = candidates.find(item => item.uri.fsPath === program);
     if (!document) {
-        for (const candidate of candidates) {
-            if (await sameFilePath(candidate.uri.fsPath, program)) { document = candidate; break; }
+        // 别名扫描仍以文档原顺序选择；独立身份查询有限并发，
+        // 避免大量无关打开文件把启动调试变成串行磁盘往返。
+        const batchSize = 8;
+        for (let start = 0; start < candidates.length && !document; start += batchSize) {
+            const batch = candidates.slice(start, start + batchSize);
+            const matches = batch.map(candidate => sameFilePath(candidate.uri.fsPath, program));
+            for (let i = 0; i < batch.length; i++) {
+                if (await matches[i]) { document = batch[i]; break; }
+            }
         }
     }
     if (document?.isDirty) {

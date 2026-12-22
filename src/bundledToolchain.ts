@@ -6,6 +6,7 @@ export interface BundledToolchain {
     directory: string;
     release: string;
     provider?: 'cnb';
+    artifactIdentity?: string;
 }
 
 /** 判断 CNB 包内工具链能否为当前选择提供离线回退。 */
@@ -31,7 +32,8 @@ export async function resolveBundledToolchain(extensionPath: string, target = cu
     try {
         const directory = await verifyToolchainDistribution(path.join(extensionPath, 'dist', 'toolchain'), target);
         const identity = await readToolchainIdentity(directory, target);
-        return { directory, release: identity.release, ...(identity.provider === 'cnb' ? { provider: 'cnb' } : {}) };
+        return { directory, release: identity.release, ...(identity.provider === 'cnb' ? { provider: 'cnb' } : {}),
+            ...(identity.artifactIdentity ? { artifactIdentity: identity.artifactIdentity } : {}) };
     } catch {
         return undefined;
     }

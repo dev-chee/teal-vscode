@@ -8,7 +8,10 @@ export function linuxLibc(header: { glibcVersionRuntime?: string }, sharedObject
     return 'unknown';
 }
 
+// 已识别的 ABI 在本 Node.js 扩展宿主进程内不会改变；未知结果不缓存。
+let detectedTarget: ManagedToolchainTarget | undefined;
 export function currentToolchainTarget(): ManagedToolchainTarget | undefined {
+    if (detectedTarget) return detectedTarget;
     let libc: LinuxLibc = 'unknown';
     if (process.platform === 'linux') {
         const report = process.report?.getReport() as { header?: { glibcVersionRuntime?: string }; sharedObjects?: string[] } | undefined;
@@ -16,7 +19,7 @@ export function currentToolchainTarget(): ManagedToolchainTarget | undefined {
         libc = linuxLibc(report?.header ?? {}, report?.sharedObjects ?? [], existsSync(`/lib/ld-musl-${machine}.so.1`));
     }
     const variables = process.config.variables as typeof process.config.variables & { arm_version?: number; arm_float_abi?: string };
-    return managedToolchainTarget(process.platform, process.arch, {
+    return detectedTarget = managedToolchainTarget(process.platform, process.arch, {
         libc,
         armVersion: String(variables.arm_version ?? ''),
         armFloatAbi: String(variables.arm_float_abi ?? ''),

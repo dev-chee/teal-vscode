@@ -137,3 +137,23 @@ test('native case-insensitive volumes save alternate spelling of the launch path
         assert.equal(await readFile(alternate, 'utf8'), aliasExists ? 'new' : 'separate');
     } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+
+test('batched alias discovery saves the first matching dirty document in original order', async t => {
+    const root = await mkdtemp(path.join(tmpdir(), 'teal-many-aliases-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const program = path.join(root, 'program.tl');
+    await writeFile(program, 'original');
+    const first = path.join(root, 'first.tl'), second = path.join(root, 'second.tl');
+    await link(program, first); await link(program, second);
+    const unrelated = await Promise.all(Array.from({ length: 21 }, async (_, i) => {
+        const file = path.join(root, `unrelated-${i}.tl`);
+        await writeFile(file, 'fixture');
+        return { uri: { scheme: 'file', fsPath: file }, isDirty: true, isClosed: false, async save() { assert.fail('unrelated file saved'); } };
+    }));
+    const saved: string[] = [];
+    const alias = (file: string) => ({ uri: { scheme: 'file', fsPath: file }, isDirty: true, isClosed: false,
+        async save() { saved.push(file); return true; } });
+    await saveProgram(program, [...unrelated, alias(first), alias(second)]);
+    assert.deepEqual(saved, [first]);
+});

@@ -48,3 +48,11 @@ test('CI runtime architecture and ABI match the requested distribution', () => {
     if (process.env.DIST_TARGET) assert.equal(currentToolchainTarget(), process.env.DIST_TARGET);
     else if (supportsExecution(process.platform, process.arch)) assert.equal(isToolchainTarget(currentToolchainTarget()), true);
 });
+
+
+test('identified Linux host ABI is reused without rebuilding Node diagnostic reports', { skip: process.platform !== 'linux' }, t => {
+    const target = currentToolchainTarget();
+    assert.ok(target);
+    if (process.report) t.mock.method(process.report, 'getReport', () => { throw new Error('unnecessary report'); });
+    for (let i = 0; i < 100; i++) assert.equal(currentToolchainTarget(), target);
+});

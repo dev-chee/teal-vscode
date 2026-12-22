@@ -124,13 +124,17 @@ export async function installManagedToolchain(
     report?: (message: string) => void,
     options: InstallOptions = {},
 ): Promise<ManagedState> {
-    return withManagedLock(managedRoot(context), signal => installLocked(context, release, target, report, { ...options, signal }), options.signal);
+    return withManagedLock(managedRoot(context), async signal => {
+        const installed = await installLocked(context, release, target, report, { ...options, signal });
+        if (!installed) throw new Error('Explicit installation did not produce a managed toolchain.');
+        return installed;
+    }, options.signal);
 }
 
 export interface InstallOptions {
     signal?: AbortSignal;
     /** CNB 来源独立于 GitHub 缓存；readToken 由扩展宿主的 SecretStorage 提供。 */
-    cnb?: { readToken: () => Promise<string | undefined>; bundledVersion?: string };
+    cnb?: { readToken: () => Promise<string | undefined>; bundledVersion?: string; bundledIdentity?: string };
     /** 配置、信任或扩展生命周期发生变化时，提交前取消候选安装。 */
     canCommit?: () => Promise<boolean>;
 }
@@ -143,6 +147,14 @@ async function checkCommit(options: InstallOptions): Promise<void> {
     options.signal?.throwIfAborted();
     if (options.canCommit && !await options.canCommit()) throw new Error('Toolchain update cancelled because configuration or workspace trust changed.');
     options.signal?.throwIfAborted();
+}
+
+/** 只有实际核验过架构、清单及来源的包内工具链可代替同一远端制品。 */
+function bundledInstallation(options: InstallOptions, release: string): string | undefined {
+    const version = options.cnb?.bundledVersion, identity = options.cnb?.bundledIdentity;
+    if (!version || !identity || !/^[a-f0-9]{40}:[a-f0-9]{64}$/.test(identity)) return undefined;
+    const selector = release.trim() || 'latest';
+    return selector.toLowerCase() === 'latest' || selector === version ? `bundle|${version}|${identity}` : undefined;
 }
 
 /** 检查时间和安装事务共用锁，避免其他窗口重复下载或以旧结果覆盖新版本。 */
@@ -158,22 +170,23 @@ export async function updateManagedToolchain(
         const repository = repositoryFor(options);
         const identity = (state: ManagedState | undefined) => state ? `${state.directory}|${state.repository ?? ''}|${state.artifactIdentity ?? state.releaseId ?? ''}` : '';
         const latest = (release.trim() || 'latest').toLowerCase() === 'latest';
+        const bundle = bundledInstallation(options, release);
         if (!options.force) {
             if (!latest && existing?.release === release && existing.repository === repository && (existing.releaseId || existing.artifactIdentity)) return existing;
             const stamp = await readFile(path.join(root, 'last-check.json'), 'utf8').then(value => JSON.parse(value)).catch(() => undefined);
-            if (existing && stamp?.repository === repository && stamp.release === release && stamp.target === target
+            if ((existing || bundle) && stamp?.repository === repository && stamp.release === release && stamp.target === target
                 && typeof stamp.time === 'number' && Date.now() >= stamp.time && Date.now() - stamp.time < (options.intervalMs ?? 6 * 60 * 60_000)
-                && stamp.installation === identity(existing)) return existing;
+                && stamp.installation === (existing ? identity(existing) : bundle)) return existing;
         }
         const time = Date.now();
-        const record = async (state: ManagedState) => {
+        const record = async (state: ManagedState | undefined) => {
             const temporary = path.join(root, `.check-${randomUUID()}`);
             try {
-                await writeFile(temporary, JSON.stringify({ repository, release, target, time, installation: identity(state) }));
+                await writeFile(temporary, JSON.stringify({ repository, release, target, time, installation: state ? identity(state) : bundle }));
                 await rename(temporary, path.join(root, 'last-check.json'));
             } finally { await rm(temporary, { force: true }); }
         };
-        const installed = await installLocked(context, release, target, undefined, settings);
+        const installed = await installLocked(context, release, target, undefined, settings, true);
         // 安装已提交；节流记录清理失败不能把成功的安装报告为失败。
         await record(installed).catch(() => {});
         return installed;
@@ -182,8 +195,8 @@ export async function updateManagedToolchain(
 
 async function installLocked(
     context: ManagedToolchainStorage, release: string, target: ManagedToolchainTarget,
-    report: ((message: string) => void) | undefined, options: InstallOptions,
-): Promise<ManagedState> {
+    report: ((message: string) => void) | undefined, options: InstallOptions, allowBundled = false,
+): Promise<ManagedState | undefined> {
     const root = managedRoot(context);
     await checkCommit(options);
     report?.('Reading the Teal toolchain release metadata…');
@@ -211,6 +224,15 @@ async function installLocked(
             if (artifactIdentity && existing.artifactIdentity !== artifactIdentity) throw new Error('The CNB toolchain tag changed its source or archive; refusing to replace the installed release.');
             if (artifactIdentity || existing.releaseId === githubRelease?.id) return existing;
         }
+    }
+
+    // 自动检查或显式检查只需确认同一不可变制品，不再下载、解压、
+    // 验证并保存与已经校验的 VSIX 正文完全相同的一份工具链。
+    // 明确执行 Install 命令仍按原合同创建托管安装。
+    if (allowBundled && !existing && bundledInstallation(options, release)
+        && tag === options.cnb?.bundledVersion && artifactIdentity) {
+        if (artifactIdentity !== options.cnb?.bundledIdentity) throw new Error('The CNB toolchain tag changed its source or archive from the bundled release.');
+        return undefined;
     }
 
     const installationId = randomUUID();

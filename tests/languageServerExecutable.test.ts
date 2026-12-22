@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
+import { packagePathOverrides } from '../src/toolchainRuntime';
 import { disposeLanguageServerExecutables, languageServerEnvironment, releaseLanguageServerExecutable, stageLanguageServerExecutable } from '../src/languageServerExecutable';
 
 test('Windows stages the language server outside the source directory', async () => {
@@ -131,4 +132,24 @@ test('Windows stages the actual multicall image under the tealc name and preserv
     });
     await releaseLanguageServerExecutable(staged);
     await assert.rejects(readFile(staged), { code: 'ENOENT' });
+});
+
+
+test('selected distribution package root is used locally and explicit environment is respected', async t => {
+    const root = await mkdtemp(path.join(tmpdir(), 'teal-distribution-packages-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const source = path.join(root, 'tealc');
+    const runtime = path.join(root, 'runtime');
+    const packages = path.join(runtime, 'packages');
+    assert.equal(await packagePathOverrides(source, {}), undefined);
+    await mkdir(packages, { recursive: true });
+    assert.deepEqual(await packagePathOverrides(source, {}), { TEAL_PACKAGE_PATHS: packages });
+    assert.equal(await packagePathOverrides(source, { TEAL_PACKAGE_PATHS: 'explicit' }), undefined);
+    assert.equal(await packagePathOverrides(source, { TEAL_PACKAGE_PATHS: '' }), undefined);
+    assert.deepEqual(await languageServerEnvironment(source, 'linux', { PATH: 'original' }), {
+        PATH: 'original', TEAL_PACKAGE_PATHS: packages,
+    });
+    assert.deepEqual(await languageServerEnvironment(source, 'win32', {}), {
+        TEAL_RUNTIME_DIR: runtime, TEAL_PACKAGE_PATHS: packages,
+    });
 });

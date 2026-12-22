@@ -146,13 +146,13 @@ test('same extension installs and refreshes successive CNB releases, preserving 
             }
             const first = await release('0.7.0');
             const second = await release('0.9.0');
-            let selected = first, denied = false, downloads = 0;
+            let selected = first, denied = false, downloads = 0, metadataReads = 0;
             t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
                 const url = new URL(String(input));
                 assert.equal(url.origin, 'https://api.cnb.cool');
                 assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-read-only');
                 if (denied) return new Response(null, { status: 401 });
-                if (url.pathname.endsWith('/releases/latest') || url.pathname.includes('/releases/tags/')) return Response.json(selected.body);
+                if (url.pathname.endsWith('/releases/latest') || url.pathname.includes('/releases/tags/')) { metadataReads++; return Response.json(selected.body); }
                 if (url.pathname.includes('/git/tags/')) return Response.json(selected.git);
                 if (url.pathname.includes('/git/tag-annotations/')) return Response.json(selected.annotations);
                 assert.ok(url.pathname.includes('/releases/download/'));
@@ -192,6 +192,32 @@ test('same extension installs and refreshes successive CNB releases, preserving 
             item.sha256 = digest(wrong);
             await writeFile(manifestPath, JSON.stringify(manifest));
             assert.equal(await loadManagedToolchain(ctx), installed?.directory);
+            // A verified bundled copy of the *same* archive is not a managed installation;
+            // do not transfer or unpack it again, even on an immediate explicit update check.
+            denied = false;
+            selected = first;
+            const bundleCtx = context(path.join(root, 'bundle-only'));
+            const bundleOptions = { cnb: { ...options.cnb, bundledIdentity: `${first.git.commit.id}:${digest(first.bytes)}` } };
+            const beforeBundle = downloads;
+            assert.equal(await updateManagedToolchain(bundleCtx, 'latest', target, bundleOptions), undefined);
+            assert.equal(await loadManagedToolchain(bundleCtx), undefined);
+            await assert.rejects(readFile(statePath(bundleCtx)), /ENOENT/);
+            const beforeStamp = metadataReads;
+            assert.equal(await updateManagedToolchain(bundleCtx, 'latest', target, bundleOptions), undefined);
+            assert.equal(metadataReads, beforeStamp, 'bundle confirmation throttles independent-window checks');
+            assert.equal(await updateManagedToolchain(bundleCtx, 'latest', target, { ...bundleOptions, force: true }), undefined);
+            assert.equal(downloads, beforeBundle);
+            selected = await release('0.7.0', 'rewritten-legacy');
+            await assert.rejects(updateManagedToolchain(bundleCtx, 'latest', target, { ...bundleOptions, force: true }), /changed its source or archive/);
+            assert.equal(downloads, beforeBundle);
+            selected = second;
+            assert.equal((await updateManagedToolchain(bundleCtx, 'latest', target, { ...bundleOptions, force: true }))?.release, 'toolchain-v0.9.0');
+            assert.equal(downloads, beforeBundle + 1, 'newer release is still independently installed');
+            // The distinct explicit install command is not suppressed by a verified bundle.
+            selected = first;
+            const manual = await installManagedToolchain(context(path.join(root, 'manual')), 'latest', target, undefined, bundleOptions);
+            assert.equal(manual.release, 'toolchain-v0.7.0');
+            assert.equal(downloads, beforeBundle + 2);
         } finally { await rm(root, { recursive: true, force: true }); }
     });
 

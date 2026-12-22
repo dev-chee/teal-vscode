@@ -113,7 +113,7 @@ test('new Linux and Alpine CNB bundles preserve host identity while sharing the 
         for (const target of ['linux-x64', 'alpine-x64'] as const) {
             const identity = { repository: 'https://cnb.cool/teal-si/teal-lang', target, release, source };
             await writeFile(file, JSON.stringify({ formatVersion: 3, files, identity }));
-            assert.deepEqual(await resolveBundledToolchain(root, target), { directory, release, provider: 'cnb' });
+            assert.deepEqual(await resolveBundledToolchain(root, target), { directory, release, provider: 'cnb', artifactIdentity: `${source.sha}:${source.archiveSha256}` });
             const other = target === 'linux-x64' ? 'alpine-x64' : 'linux-x64';
             assert.equal(await resolveBundledToolchain(root, other), undefined);
             for (const change of [{ assetTarget: 'linux-arm64' }, { rustTarget: 'x86_64-unknown-linux-gnu' }]) {

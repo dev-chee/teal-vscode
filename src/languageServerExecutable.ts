@@ -1,6 +1,7 @@
 import { copyFile, mkdir, mkdtemp, rm, rmdir, stat } from 'node:fs/promises';
 import * as path from 'node:path';
 import { tmpdir } from 'node:os';
+import { packagePathOverrides } from './toolchainRuntime';
 
 let stagingDirectory: Promise<string> | undefined;
 let sequence = 0;
@@ -39,12 +40,11 @@ export async function languageServerEnvironment(
     platform: NodeJS.Platform = process.platform,
     environment: NodeJS.ProcessEnv = process.env,
 ): Promise<NodeJS.ProcessEnv | undefined> {
-    if (platform !== 'win32' || environment.TEAL_RUNTIME_DIR) return undefined;
+    const packages = await packagePathOverrides(source, environment);
     const runtime = path.join(path.dirname(source), 'runtime');
-    try {
-        if ((await stat(runtime)).isDirectory()) return { ...environment, TEAL_RUNTIME_DIR: runtime };
-    } catch { /* Development target directories may use embedded runtime data. */ }
-    return undefined;
+    const stagedRuntime = platform === 'win32' && !environment.TEAL_RUNTIME_DIR
+        && (await stat(runtime).catch(() => undefined))?.isDirectory();
+    return packages || stagedRuntime ? { ...environment, ...packages, ...(stagedRuntime ? { TEAL_RUNTIME_DIR: runtime } : {}) } : undefined;
 }
 
 export async function releaseLanguageServerExecutable(file: string): Promise<void> {

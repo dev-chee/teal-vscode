@@ -15,6 +15,8 @@ let candidate: string;
 let metadata: string[];
 let storagePaths: string[];
 let pathResolutions: number;
+let cacheReads: number;
+let hasLocalPath: boolean;
 const api = {
     Uri: { file: uri, joinPath: (base: Uri, ...parts: string[]) => uri(path.join(base.fsPath, ...parts)) },
     workspace: {
@@ -32,10 +34,11 @@ const original = loader._load;
 loader._load = (request, parent, isMain) => {
     if (request === 'vscode') return api;
     if (request === './environment') return { isSupported: () => true };
-    if (request === './toolchain') return { resolveToolchain: async () => { pathResolutions++; return undefined; }, isCompleteToolchain: () => false };
+    if (request === './toolchain') return { resolveToolchain: async () => { pathResolutions++; return hasLocalPath ? { directory: '/local' } : undefined; }, isCompleteToolchain: (value: unknown) => !!value };
     if (request === './managedToolchain') return {
         currentManagedToolchainTarget: () => 'linux-x64',
         loadManagedToolchain: async (_storage: unknown, release = 'latest', excluded: readonly string[] = []) => {
+            cacheReads++;
             const directory = cached.get(release);
             return directory && !excluded.includes(directory) ? directory : release === 'latest' && excluded.length ? '/old' : undefined;
         },
@@ -55,7 +58,7 @@ loader._load = original;
 function fixture(refresh: (force: boolean, keys?: readonly string[]) => Promise<void>, cnb?: ConstructorParameters<typeof WorkspaceToolchains>[3]) {
     configurations = [{ release: 'latest', autoUpdate: false }, { release: 'toolchain-v2.0.0', autoUpdate: false }];
     cached = new Map([['latest', '/old'], ['toolchain-v2.0.0', '/pinned']]);
-    candidate = '/new'; metadata = []; storagePaths = []; pathResolutions = 0;
+    candidate = '/new'; metadata = []; storagePaths = []; pathResolutions = 0; cacheReads = 0; hasLocalPath = false;
     return new WorkspaceToolchains({ globalStorageUri: uri('/storage') }, refresh, () => {}, cnb);
 }
 
@@ -196,4 +199,56 @@ test('a delayed document refresh cannot restore a stale directory after an updat
         await Promise.all([starting, updating, documents]);
         assert.equal(await manager.directory(folders[0]), '/new');
     } finally { finish(); await manager.dispose(); }
+});
+
+
+test('same-generation activation refreshes only newly affected workspace roots', async () => {
+    const calls: Array<readonly string[] | undefined> = [];
+    const manager = fixture(async (_force, keys) => { calls.push(keys); });
+    // Restore the fixture documents even if activation fails.
+    const originalDocs = [...api.workspace.textDocuments];
+    try {
+        // Both roots use the same release, but only the first has an open document.
+        configurations[1].release = 'latest';
+        api.workspace.textDocuments.splice(1);
+        await manager.start();
+        calls.length = 0;
+        api.workspace.textDocuments.push(originalDocs[1]);
+        candidate = '/old';
+        await manager.check();
+        assert.deepEqual(calls, [[folders[1].toString()]]);
+        calls.length = 0;
+        candidate = '/new';
+        await manager.check();
+        assert.deepEqual(calls, [[folders[0].toString(), folders[1].toString()].sort()]);
+    } finally {
+        api.workspace.textDocuments.splice(0, api.workspace.textDocuments.length, ...originalDocs);
+        await manager.dispose();
+    }
+});
+
+test('concurrent empty-cache readers share one fresh lookup without remembering a miss', async () => {
+    const manager = fixture(async () => {});
+    cached.delete('toolchain-v2.0.0');
+    try {
+        await manager.start();
+        const before = cacheReads;
+        await Promise.all(Array.from({length: 12}, () => manager.directory(folders[1])));
+        assert.equal(cacheReads - before, 2, 'one pinned lookup and one latest fallback');
+        cached.set('toolchain-v2.0.0', '/new-cache');
+        assert.equal(await manager.directory(folders[1]), '/new-cache');
+    } finally { await manager.dispose(); }
+});
+
+
+test('manual update rechecks PATH and avoids unnecessary managed installation when a local toolchain appeared', async () => {
+    const manager = fixture(async () => {});
+    try {
+        await manager.start();
+        assert.equal(pathResolutions, 1);
+        hasLocalPath = true;
+        await manager.check();
+        assert.equal(pathResolutions, 2);
+        assert.deepEqual(metadata, []);
+    } finally { await manager.dispose(); }
 });

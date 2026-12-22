@@ -29,10 +29,11 @@ interface CnbProvider {
 export class WorkspaceToolchains {
     private readonly entries = new Map<string, Entry>();
     private readonly directories = new Map<string, Promise<string | undefined>>();
-    private readonly applied = new Map<string, string>();
+    private readonly applied = new Map<string, ReadonlySet<string>>();
+    private readonly refreshing = new Map<string, Promise<string | undefined>>();
     private readonly blocked = new Set<string>();
     private queue: Promise<void> = Promise.resolve();
-    private pathToolchain: Promise<Awaited<ReturnType<typeof resolveToolchain>> | undefined> | undefined;
+    private pathToolchain: { path: string; checkedAt: number; result: Promise<Awaited<ReturnType<typeof resolveToolchain>> | undefined> } | undefined;
     private documentRefresh: Promise<void> | undefined;
     private documentRefreshQueued = false;
     private started = false;
@@ -53,9 +54,9 @@ export class WorkspaceToolchains {
     }
 
     private async catalog(): Promise<InstallOptions['cnb']> {
-        return this.cnb && await this.cnb.active()
-            ? { readToken: this.cnb.readToken, bundledVersion: (await this.cnb.bundle())?.release }
-            : undefined;
+        if (!this.cnb || !await this.cnb.active()) return undefined;
+        const bundle = await this.cnb.bundle();
+        return { readToken: this.cnb.readToken, bundledVersion: bundle?.release, bundledIdentity: bundle?.artifactIdentity };
     }
 
     private async cached(release: string, excluded: readonly string[] = []): Promise<string | undefined> {
@@ -73,9 +74,24 @@ export class WorkspaceToolchains {
         return directory;
     }
 
-    /** PATH 属于扩展宿主进程；文档或文件夹事件不会改变它。 */
+    private recheck(release: string): Promise<string | undefined> {
+        const pending = this.refreshing.get(release);
+        if (pending) return pending;
+        const checking = this.cached(release).finally(() => {
+            if (this.refreshing.get(release) === checking) this.refreshing.delete(release);
+        });
+        this.refreshing.set(release, checking);
+        return checking;
+    }
+
+    /** 文档事件共享短期快照；目录中后来安装的本地工具仍能阻止无用的更新下载。 */
     private localPathToolchain(): Promise<Awaited<ReturnType<typeof resolveToolchain>> | undefined> {
-        return this.pathToolchain ??= resolveToolchain('').catch(() => undefined);
+        const path = process.env.PATH ?? '', now = Date.now();
+        const previous = this.pathToolchain;
+        if (previous && previous.path === path && now >= previous.checkedAt && now - previous.checkedAt < 30_000) return previous.result;
+        const result = resolveToolchain('', path).catch(() => undefined);
+        this.pathToolchain = { path, checkedAt: now, result };
+        return result;
     }
 
     private async settings(resource?: vscode.Uri): Promise<UpdateSettings> {
@@ -124,14 +140,19 @@ export class WorkspaceToolchains {
             const previous = await this.load(release);
             // 文档事件可能排在更新之后，不能用事件开始时读取的旧目录覆盖新选择。
             if (onlyCurrent && previous && previous !== directory) return;
-            if (previous === directory && this.applied.get(release) === signature) return;
+            const alreadyApplied = previous === directory ? this.applied.get(release) : undefined;
+            const changedKeys = alreadyApplied ? keys.filter(key => !alreadyApplied.has(key)) : keys;
+            if (alreadyApplied && !changedKeys.length) {
+                this.applied.set(release, new Set(keys));
+                return;
+            }
             this.blocked.delete(release);
             this.directories.set(release, Promise.resolve(directory));
             try {
-                // 新加入此版本的根可能仍运行其他工具链，必须确认所有目标根已切换。
-                await this.refresh(true, keys);
+                // 目录相同只验证新加入的根；实际更换代次则刷新所有受影响根。
+                await this.refresh(true, changedKeys);
                 if (this.stopped || signature !== JSON.stringify(await this.affectedKeys(release))) return;
-                this.applied.set(release, signature);
+                this.applied.set(release, new Set(keys));
                 this.log(`[Toolchain] Selected ${release}: ${directory}`);
             } catch (error) {
                 this.applied.delete(release);
@@ -142,7 +163,7 @@ export class WorkspaceToolchains {
                 // 没有托管回退时，执行解析器仍可选择内置工具链；撤销失败选择后必须刷新。
                 try {
                     await this.refresh(true, keys);
-                    this.applied.set(release, signature);
+                    this.applied.set(release, new Set(keys));
                     this.log(`[Toolchain] Restored ${release}: ${fallback ?? 'bundled fallback'}`);
                 } catch (restore) {
                     throw new AggregateError([error, restore], `Toolchain activation failed: ${String(error)}; restoring the previous language server also failed.`, { cause: restore });
@@ -213,7 +234,7 @@ export class WorkspaceToolchains {
             let directory = await this.load(release);
             if (!directory && !this.blocked.has(release)) {
                 // 空缓存不能永久记忆：另一个窗口可能刚安装了同一个固定版本。
-                directory = await this.cached(release);
+                directory = await this.recheck(release);
                 if (directory) {
                     const selected = directory;
                     void this.select(selected, release, true).catch(error => this.log(`[Toolchain activation] ${String(error)}`));
@@ -227,6 +248,7 @@ export class WorkspaceToolchains {
     }
 
     async check(): Promise<void> {
+        this.pathToolchain = undefined;
         const results = await Promise.allSettled(this.resources().map(resource => this.entry(resource).check(true)));
         const errors = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected').map(result => result.reason as unknown);
         if (errors.length === 1) throw errors[0];
@@ -276,6 +298,7 @@ export class WorkspaceToolchains {
 
     async configurationChanged(event?: vscode.ConfigurationChangeEvent): Promise<void> {
         if (this.stopped) return;
+        this.pathToolchain = undefined;
         const resources = this.resources();
         const keys = new Set(resources.map(resource => resource?.toString() ?? ''));
         const pending: Promise<unknown>[] = [];
