@@ -1,5 +1,5 @@
 import * as assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -180,6 +180,26 @@ export function run(): Promise<void> {
 
                 const editor = vscode.window.activeTextEditor;
                 assert.ok(editor && editor.document.uri.toString() === document.uri.toString());
+                await editor.edit(builder => builder.insert(document.positionAt(document.getText().length), '// unsaved format probe\n'));
+                // Formatting uses the current buffer even while the semantic connection is busy.
+                const [mixedSymbols, mixedEdits] = await Promise.all([
+                    vscode.commands.executeCommand<vscode.SymbolInformation[]>('vscode.executeWorkspaceSymbolProvider', 'helper'),
+                    vscode.commands.executeCommand<vscode.TextEdit[]>('vscode.executeFormatDocumentProvider', document.uri, { insertSpaces: true, tabSize: 4 }),
+                ]);
+                assert.ok(mixedSymbols?.some(item => item.name === 'helper'));
+                assert.ok(mixedEdits && mixedEdits.length > 0);
+                const input = document.getText();
+                const fmt = toolchainInvocation(await resolveToolchain(process.env.TEAL_TOOLCHAIN_PATH!), 'teal-fmt');
+                const expected = execFileSync(fmt.command, [...fmt.args, '--stdin-filepath', source], {
+                    input, cwd: root, encoding: 'utf8', windowsHide: true,
+                });
+                let formatted = input;
+                for (const edit of [...mixedEdits].sort((a, b) => document.offsetAt(b.range.start) - document.offsetAt(a.range.start))) {
+                    formatted = formatted.slice(0, document.offsetAt(edit.range.start)) + edit.newText + formatted.slice(document.offsetAt(edit.range.end));
+                }
+                assert.equal(formatted.replace(/\r\n/g, '\n'), expected.replace(/\r\n/g, '\n'), 'mixed formatting must match CLI for the unsaved buffer');
+                assert.ok(!(await readFile(source, 'utf8')).includes('// unsaved format probe'), 'formatter must not write the file');
+                assert.ok(document.getText().includes('// unsaved format probe'), 'formatter must not write the document');
                 await editor.edit((builder) => builder.replace(new vscode.Range(1, helperStart, 1, helperStart + 'helper'.length), 'missing_name'));
                 const diagnostics = await waitFor(async () => {
                     const items = vscode.languages.getDiagnostics(document.uri);

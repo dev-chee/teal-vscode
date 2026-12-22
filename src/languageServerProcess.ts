@@ -3,12 +3,12 @@ import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 
 /** 保留本会话的子进程句柄，供协议关闭失败时回收。 */
-export function launchLanguageServer(command: string, cwd: string, env: NodeJS.ProcessEnv | undefined, log: (message: string) => void, args: readonly string[] = []) {
+export function launchLanguageServer(command: string, cwd: string, env: NodeJS.ProcessEnv | undefined, log: (message: string) => void, args: readonly string[] = [], label = 'LSP') {
     const child = spawn(command, args, { cwd, env, windowsHide: true });
     const closed = new Promise<true>(resolve => child.once('close', () => resolve(true)));
     // spawn 失败由 ready 传给调用方；进程启动后的 I/O 或终止错误仍需消费。
     child.on('error', error => {
-        if (child.pid !== undefined) log(`[LSP] Process ${child.pid}: ${error.message}`);
+        if (child.pid !== undefined) log(`[${label}] Process ${child.pid}: ${error.message}`);
     });
     const ready = once(child, 'spawn').then(() => child);
     const waitForClose = (ms: number) => Promise.race([closed, delay(ms, false, { ref: false })]);

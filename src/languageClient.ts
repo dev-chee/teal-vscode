@@ -12,6 +12,7 @@ import { isWithinRoot } from './platform';
 import { LanguageSessions, type LanguageGroup, type LanguageSession } from './languageSessions';
 import { languageServerEnvironment, releaseLanguageServerExecutable, stageLanguageServerExecutable } from './languageServerExecutable';
 import { launchLanguageServer } from './languageServerProcess';
+import { FormatterWorker } from './formatterWorker';
 import type { Reporter } from './reporting';
 import type { ToolInvocation } from './toolchain';
 import type { PersistentFormatter } from './formatting';
@@ -110,6 +111,7 @@ export class LanguageClients {
         let clientPaths: LanguagePaths | undefined;
         let client: LanguageClient | undefined;
         let server: ReturnType<typeof launchLanguageServer> | undefined;
+        let formatterWorker: FormatterWorker | undefined;
         let started = false;
         let stopping = false;
         const subscriptions: vscode.Disposable[] = [];
@@ -124,6 +126,7 @@ export class LanguageClients {
                 try { subscription.dispose(); }
                 catch (error) { failures.push(error); }
             }
+            const formatterShutdown = formatterWorker?.dispose().catch(error => { failures.push(error); });
             let shutdownError: unknown;
             // 在客户端自己的超时清掉连接前回收进程，让关闭事件结束旧连接上的待处理请求。
             const shutdown = client?.dispose(5000).then(() => true, error => {
@@ -134,6 +137,7 @@ export class LanguageClients {
             try {
                 const terminated = await server?.stop(graceful);
                 await shutdown;
+                await formatterShutdown;
                 await releaseLanguageServerExecutable(command);
                 if (!graceful || terminated) {
                     this.reporter.output.appendLine(`[LSP] Recovered shutdown in ${group.root}${shutdownError === undefined ? '' : `: ${String(shutdownError)}`}`);
@@ -142,6 +146,7 @@ export class LanguageClients {
                 if (shutdownError !== undefined) failures.push(shutdownError);
                 failures.push(error);
             }
+            await formatterShutdown;
             if (failures.length) throw new AggregateError(failures, 'Language server cleanup failed.');
         };
         // 复制后的环境、客户端和监听器初始化也可能失败，统一纳入清理范围。
@@ -247,10 +252,16 @@ export class LanguageClients {
             this.reporter.output.appendLine(`[LSP] Starting ${command} in ${group.root}`);
             await active.start();
             started = true;
-            const formatCapability = (active.initializeResult?.capabilities.experimental as {
+            const experimental = active.initializeResult?.capabilities.experimental as {
                 tealDocumentFormatting?: { version?: number; method?: string };
-            } | undefined)?.tealDocumentFormatting;
-            if (formatCapability?.version === 1 && formatCapability.method === 'teal/formatDocument') {
+                tealFormatWorker?: { version?: number; method?: string; argument?: string };
+            } | undefined;
+            const formatCapability = experimental?.tealDocumentFormatting;
+            const workerCapability = experimental?.tealFormatWorker;
+            if (workerCapability?.version === 1 && workerCapability.method === 'teal/format' && workerCapability.argument === '--editor-stdio') {
+                formatterWorker = new FormatterWorker(command, group.root, environment, message => this.reporter.output.appendLine(message));
+            }
+            if (formatterWorker || (formatCapability?.version === 1 && formatCapability.method === 'teal/formatDocument')) {
                 this.formatters.set(group.key, async (document, invocation, token) => {
                     // Only the same selected multicall executable, scope and canonical source
                     // may reuse the persistent formatter. Prefer CLI on path aliases or upgrade.
@@ -269,6 +280,11 @@ export class LanguageClients {
                         || identity.ctimeMs !== sourceIdentity.ctimeMs || identity.ino !== sourceIdentity.ino || identity.dev !== sourceIdentity.dev) return undefined;
                     const version = document.version;
                     try {
+                        if (formatterWorker) {
+                            const result = await formatterWorker.format(document.uri.fsPath, version, document.getText(), token);
+                            if (document.isClosed || document.version !== version || token.isCancellationRequested) return undefined;
+                            return result;
+                        }
                         const edits = await active.sendRequest<{ range: { start: { line: number; character: number }; end: { line: number; character: number } }; newText: string }[] | null>(
                             'teal/formatDocument', {
                                 textDocument: { ...active.code2ProtocolConverter.asTextDocumentIdentifier(document), version },
