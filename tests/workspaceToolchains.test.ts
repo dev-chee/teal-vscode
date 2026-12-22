@@ -13,6 +13,7 @@ let configurations: Array<{ release: string; autoUpdate: boolean }>;
 let cached: Map<string, string>;
 let candidate: string;
 let metadata: string[];
+let storagePaths: string[];
 let pathResolutions: number;
 const api = {
     Uri: { file: uri, joinPath: (base: Uri, ...parts: string[]) => uri(path.join(base.fsPath, ...parts)) },
@@ -38,8 +39,9 @@ loader._load = (request, parent, isMain) => {
             const directory = cached.get(release);
             return directory && !excluded.includes(directory) ? directory : release === 'latest' && excluded.length ? '/old' : undefined;
         },
-        updateManagedToolchain: async (_storage: unknown, release: string) => {
+        updateManagedToolchain: async (storage: { globalStorageUri: Uri }, release: string) => {
             metadata.push(release);
+            storagePaths.push(storage.globalStorageUri.fsPath);
             const directory = release === 'latest' ? candidate : cached.get(release);
             if (directory) cached.set(release, directory);
             return directory ? { directory } : undefined;
@@ -50,12 +52,29 @@ loader._load = (request, parent, isMain) => {
 const { WorkspaceToolchains } = createRequire(__filename)('../src/workspaceToolchains') as typeof import('../src/workspaceToolchains');
 loader._load = original;
 
-function fixture(refresh: (force: boolean, keys?: readonly string[]) => Promise<void>) {
+function fixture(refresh: (force: boolean, keys?: readonly string[]) => Promise<void>, cnb?: ConstructorParameters<typeof WorkspaceToolchains>[3]) {
     configurations = [{ release: 'latest', autoUpdate: false }, { release: 'toolchain-v2.0.0', autoUpdate: false }];
     cached = new Map([['latest', '/old'], ['toolchain-v2.0.0', '/pinned']]);
-    candidate = '/new'; metadata = []; pathResolutions = 0;
-    return new WorkspaceToolchains({ globalStorageUri: uri('/storage') }, refresh, () => {});
+    candidate = '/new'; metadata = []; storagePaths = []; pathResolutions = 0;
+    return new WorkspaceToolchains({ globalStorageUri: uri('/storage') }, refresh, () => {}, cnb);
 }
+
+test('CNB can start on the verified bundle and actively check for a new release in its own cache', async () => {
+    const manager = fixture(async () => {}, {
+        active: async () => true,
+        bundle: async () => ({ directory: '/bundled', provider: 'cnb', release: 'toolchain-v1.0.0' }),
+        readToken: async () => 'fixture',
+    });
+    cached.delete('latest');
+    try {
+        await manager.start();
+        assert.equal(await manager.directory(folders[0]), undefined, 'environment can start on the bundle rather than wait for a download');
+        await manager.check();
+        assert.equal(await manager.directory(folders[0]), '/new');
+        assert.ok(storagePaths.every(folder => folder.includes('cnb-toolchain')));
+        assert.ok(metadata.includes('latest'), 'the presence of a bundle must not suppress update checks');
+    } finally { await manager.dispose(); }
+});
 
 test('folder opt-out suppresses automatic checks while keeping each configured cache', async () => {
     const manager = fixture(async () => {});

@@ -9,7 +9,7 @@ import test from 'node:test';
 import { ZipFile } from 'yazl';
 import { retainPackages } from './cnb-artifacts.mjs';
 import { marketplaceTargets, pendingUploads, releaseIdentity, verifyExecutableTarget, verifyPackagedVsix } from './cnb-extension.mjs';
-import { cnbTargets, requireCnbContext, sourceAssets, sourceClient } from './cnb-source.mjs';
+import { cnbTargets, requireCnbContext, resolveSource, sourceAssets, sourceClient } from './cnb-source.mjs';
 import { distribution } from './toolchain-release.mjs';
 
 const head = 'a'.repeat(40);
@@ -52,6 +52,25 @@ test('CNB uses one pinned seven-platform Release with matching provenance, rejec
         assert.throws(broken.resolve);
     }
     assert.throws(() => sourceAssets('latest', valid.gitTag, valid.annotations(), valid.release));
+});
+
+test('package resolves CNB Latest, while publishing reopens only the exact tag recorded in its receipt', async () => {
+    const data = fixture();
+    const calls = [];
+    const client = { json: async route => {
+        calls.push(route);
+        if (route === 'releases/latest' || route === `releases/tags/${tag}`) return data.release;
+        if (route === `git/tags/${tag}`) return data.gitTag;
+        if (route === `git/tag-annotations/${tag}`) return data.annotations();
+        throw new Error(`Unexpected query: ${route}`);
+    } };
+    const snapshot = await resolveSource(client);
+    assert.equal(calls[0], 'releases/latest');
+    assert.equal(calls.filter(route => route === 'releases/latest').length, 1);
+    calls.length = 0;
+    assert.deepEqual(await resolveSource(client, snapshot.tag), snapshot);
+    assert.ok(!calls.includes('releases/latest'));
+    assert.ok(calls.includes(`releases/tags/${tag}`));
 });
 
 test('only explicit release events of this CNB main checkout can enter Marketplace', () => {

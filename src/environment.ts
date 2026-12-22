@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { isCompleteToolchain, resolveToolchain, resolveToolchainWithFallbacks, toolchainInvocation, type ToolInvocation, type ToolName } from './toolchain';
 import { supportsExecution } from './platform';
-import { usesCnbBundle, type BundledToolchain } from './bundledToolchain';
+import type { BundledToolchain } from './bundledToolchain';
 
 export function isSupported(): boolean {
     return supportsExecution(process.platform, process.arch);
@@ -9,16 +9,14 @@ export function isSupported(): boolean {
 
 let managedToolchain: ((resource?: vscode.Uri) => Promise<string | undefined>) | undefined;
 let bundledToolchain: ((resource?: vscode.Uri) => Promise<BundledToolchain | undefined>) | undefined;
-let cnbToolchain: typeof bundledToolchain;
 
 export function setManagedToolchainProvider(provider: typeof managedToolchain): void {
     managedToolchain = provider;
 }
 
-/** 旧发行继续回退到包内；CNB 包使用对应 VSIX 内的已验证工具链。 */
-export function setBundledToolchainProvider(provider: typeof bundledToolchain, preferredCnb?: typeof cnbToolchain): void {
+/** 缓存或下载均不可用时才回退到已校验、且符合版本选择的包内工具链。 */
+export function setBundledToolchainProvider(provider: typeof bundledToolchain): void {
     bundledToolchain = provider;
-    cnbToolchain = preferredCnb;
 }
 
 export function requireExecution(): void {
@@ -48,15 +46,6 @@ export async function toolInvocation(name: ToolName, resource?: vscode.Uri): Pro
             if (changed()) continue;
             // 本地工具不等待其他文件夹的下载，显式错误仍直接报告。
             if (!settings.path.trim() && !isCompleteToolchain(toolchain)) {
-                const cnb = await cnbToolchain?.(resource);
-                if (cnb && usesCnbBundle(cnb, settings.release)) {
-                    requireExecution();
-                    if (changed()) continue;
-                    toolchain = await resolveToolchainWithFallbacks(settings.path, [cnb.directory]);
-                    requireExecution();
-                    if (changed()) continue;
-                    return toolchainInvocation(toolchain, name);
-                }
                 let managedDirectory: string | undefined;
                 let managedError: unknown;
                 try {

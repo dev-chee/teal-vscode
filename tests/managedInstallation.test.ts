@@ -11,6 +11,8 @@ import { currentManagedToolchainTarget, installManagedToolchain, loadManagedTool
 import { executableName, toolchainTargets } from '../src/platform';
 import { releaseAssetName } from '../src/toolchainDownloadCore';
 import { writeRuntimeFixture } from './helpers/toolchainFixture.cjs';
+import { cnbTargets } from '../src/cnbToolchainRelease.cjs';
+import distribution from '../src/toolchain-targets.json';
 
 const target = currentManagedToolchainTarget();
 assert.ok(target, 'installation regressions require a supported native host');
@@ -77,6 +79,103 @@ function context(root: string): ExtensionContext {
     return { globalStorageUri: { fsPath: path.join(root, 'storage') } } as ExtensionContext;
 }
 const statePath = (ctx: ExtensionContext) => path.join(ctx.globalStorageUri.fsPath, 'managed-toolchain/current.json');
+
+test('same extension installs and refreshes successive CNB releases, preserving its cache on failed or older releases',
+    { skip: !currentManagedToolchainTarget(true) }, async t => {
+        const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-cnb-updates-')));
+        try {
+            const target = currentManagedToolchainTarget(true)!;
+            async function release(version: string, marker = version) {
+                const work = path.join(root, `archive-${marker}`);
+                const bundle = path.join(work, 'bundle');
+                await mkdir(bundle, { recursive: true });
+                const native = Buffer.alloc(80);
+                const windows = target.startsWith('win32-');
+                const arm = target.endsWith('-arm64');
+                if (windows) {
+                    native.writeUInt16LE(0x5a4d);
+                    native.writeUInt32LE(64, 60);
+                    native.writeUInt32LE(0x4550, 64);
+                    native.writeUInt16LE(arm ? 0xaa64 : 0x8664, 68);
+                } else if (target.startsWith('darwin-')) {
+                    native.writeUInt32LE(0xfeedfacf);
+                    native.writeUInt32LE(0x0100000c, 4);
+                } else {
+                    native.writeUInt32BE(0x7f454c46);
+                    native[4] = 2; native[5] = 1;
+                    native.writeUInt16LE(arm ? 183 : 62, 18);
+                }
+                const resources: Record<string, string | Buffer> = {
+                    [windows ? 'tealc.exe' : 'tealc']: native, 'toolchain.json': '{"executableLayout":"multicall-v1"}',
+                    'LICENSE.txt': 'fixture license', 'NOTICE.txt': 'fixture notice', 'runtime/config/config.toml': marker,
+                    ...Object.fromEntries(['data', 'device', 'net', 'system'].map(name => [`runtime/packages/${name}/package.toml`, marker])),
+                };
+                const files = [];
+                for (const [name, content] of Object.entries(resources)) {
+                    const bytes = Buffer.from(content);
+                    const file = path.join(bundle, name);
+                    await mkdir(path.dirname(file), { recursive: true });
+                    await writeFile(file, bytes, { mode: 0o755 });
+                    files.push({ path: name, size: bytes.length, sha256: digest(bytes) });
+                }
+                await writeFile(path.join(bundle, 'manifest.json'), JSON.stringify({ formatVersion: 3, files }));
+                const packed = path.join(work, 'archive.tar.gz');
+                const result = spawnSync('tar', ['-czf', packed, '-C', work, 'bundle'], { encoding: 'utf8' });
+                assert.equal(result.status, 0, result.stderr);
+                const bytes = await readFile(packed);
+                const sha256 = digest(bytes);
+                const tag_name = `toolchain-v${version}`;
+                const buildId = 'build-1';
+                const artifacts = Object.fromEntries(cnbTargets.map(platform => {
+                    const name = `teal-${version}-${distribution.targets[platform as keyof typeof distribution.targets].rustTarget}.${platform.startsWith('win32-') ? 'zip' : 'tar.gz'}`;
+                    return [platform, { archiveName: name, archiveAsset: name, archiveSha256: sha256, receiptAsset: `teal-receipt-${platform}-${buildId}.json`, receiptSha256: sha256, pipelineId: `pipeline-${platform}` }];
+                }));
+                const assets = [...Object.values(artifacts).map(asset => ({ name: asset.archiveName, size: bytes.length })),
+                    { name: `teal-manual-${version}.tar.gz`, size: 10 }];
+                const sourceSha = digest(Buffer.from(version)).slice(0, 40);
+                return { bytes, body: { id: 'release-id', tag_name, assets },
+                    git: { name: tag_name, commit: { id: sourceSha } },
+                    annotations: [{ key: 'teal.toolchain.provenance', value: JSON.stringify({
+                        formatVersion: 2, repository: 'teal-si/teal-lang', refName: 'main', version, buildId, sha: sourceSha,
+                        verificationAsset: 'teal-verification-build-1.tar.gz', verificationSha256: sha256, verificationPipelineId: 'verify', artifacts,
+                    }) }] };
+            }
+            const first = await release('0.8.0');
+            const second = await release('0.9.0');
+            let selected = first, denied = false, downloads = 0;
+            t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
+                const url = new URL(String(input));
+                assert.equal(url.origin, 'https://api.cnb.cool');
+                assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-read-only');
+                if (denied) return new Response(null, { status: 401 });
+                if (url.pathname.endsWith('/releases/latest') || url.pathname.includes('/releases/tags/')) return Response.json(selected.body);
+                if (url.pathname.includes('/git/tags/')) return Response.json(selected.git);
+                if (url.pathname.includes('/git/tag-annotations/')) return Response.json(selected.annotations);
+                assert.ok(url.pathname.includes('/releases/download/'));
+                downloads++;
+                return new Response(selected.bytes);
+            });
+            const ctx = context(root);
+            const options = { force: true, cnb: { readToken: async () => 'test-read-only', bundledVersion: 'toolchain-v0.8.0' } };
+            const installed = await updateManagedToolchain(ctx, 'latest', target, options);
+            assert.equal(installed?.release, 'toolchain-v0.8.0');
+            selected = second;
+            const upgraded = await updateManagedToolchain(ctx, 'latest', target, options);
+            assert.equal(upgraded?.release, 'toolchain-v0.9.0');
+            assert.equal(await readFile(path.join(upgraded!.directory, 'runtime/config/config.toml'), 'utf8'), '0.9.0');
+            assert.notEqual(upgraded?.directory, installed?.directory);
+            assert.equal(await loadManagedToolchain(ctx), upgraded?.directory);
+            assert.equal((await updateManagedToolchain(ctx, 'latest', target, options))?.directory, upgraded?.directory);
+            assert.equal(downloads, 2);
+            selected = first; // 当前 Latest 被回退时，本机已安装版本不得回退。
+            assert.equal((await updateManagedToolchain(ctx, 'latest', target, options))?.directory, upgraded?.directory);
+            selected = await release('0.9.0', 'rewritten');
+            await assert.rejects(updateManagedToolchain(ctx, 'latest', target, options), /changed its source or archive/);
+            denied = true;
+            await assert.rejects(updateManagedToolchain(ctx, 'latest', target, options), /requires a read token/);
+            assert.equal(await loadManagedToolchain(ctx), upgraded?.directory);
+        } finally { await rm(root, { recursive: true, force: true }); }
+    });
 
 test('real installer selects the complete release and reuses its verified resources', async t => {
     const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-install-entry-')));

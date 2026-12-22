@@ -5,9 +5,9 @@
 新发布使用 [CNB 插件仓库](https://cnb.cool/teal-si/teal-vscode)。在同一版本迁移期间不要同时从 GitLab 上架同一个 Marketplace 扩展。GitLab 九目标流程留作历史兼容，不参与 CNB 新发行。
 
 1. 在 `package.json` 明确指定尚未上架的稳定插件版本，更新 `CHANGELOG.md`；插件版本和 Teal 版本分别管理。
-2. 在 [`.cnb/extension-release.json`](.cnb/extension-release.json) 指定已发布的 Teal `toolchain-vX.Y.Z`。
-   先确认该版本在 `teal-si/teal-lang` 的 Release 上七个工具链包和手册附件齐全，且有 CNB 标签来源注解。
-   标签未发布、资料不完整、存在摘要冲突时停在验证阶段，不会自动退回旧版或接受 `latest`。
+2. 打包从 `teal-si/teal-lang` 自动读取 CNB **Latest Release**，无需在插件源码里维护工具链版本。
+   一次打包核验标签来源、七个工具链包和手册附件后冻结同一个快照；来源不完整就失败，不回退到历史制品。
+   最终上架只回读本次打包记录的确切标签，即使打包期间上游又发了新版，也不会混入其他工具链。
 3. 推送经审核的提交到 CNB `main`。普通推送和标签不触发发布。只需制品时使用
    **「验收并打包 Teal VS Code 扩展」**；需要上架时明确选择 **「发布 Teal VS Code 扩展」**。
    两个按钮均只出现在 `main`，需要写权限与 `master` 角色。在 API 上用
@@ -40,6 +40,8 @@
 | `marketplace.yml` | `AZURE_TENANT_ID`、`AZURE_CLIENT_ID`、`AZURE_CLIENT_SECRET`（同一已获发布权限的 Entra 身份）；或仍有效且具有 Marketplace Manage 的 `VSCE_PAT`，两种方式不要同时设置。只允许两种正式发布事件。 |
 
 CNB 自动注入的 `CNB_TOKEN` 用于当前插件仓库的提交附件，不用于 Marketplace 或读取另一私有仓库。
+CI 的读取令牌不会装入 VSIX。用户运行 CNB 版时会独立检查正式工具链发行；私有仓库需通过 VS Code
+命令面板的 **Teal: 配置 CNB 工具链访问令牌** 保存个人只读令牌，离线始终可使用包内已校验版本。
 Marketplace 的发布身份必须已加入 `dev-chee` 发布者并具备上传权限；`vsce verify-pat` 只做无上传的权限预检，
 不能替代实际的发布权限验收。优先使用 [Microsoft Entra 身份或适用的 Marketplace 认证方式](https://code.visualstudio.com/api/working-with-extensions/publishing-extension)；
 GitHub Actions 的 OIDC Trusted Publishing 不能直接复用在 CNB；CNB 的 Entra 环境凭据方式须在实际发布者下验收。

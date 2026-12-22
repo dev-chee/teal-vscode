@@ -11,6 +11,7 @@ import { WorkspaceToolchains } from './workspaceToolchains';
 
 let clients: LanguageClients | undefined;
 let updates: WorkspaceToolchains | undefined;
+const cnbReadToken = 'teal.cnb.toolchain.readToken';
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
     const output = vscode.window.createOutputChannel('Teal');
@@ -20,12 +21,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     let bundled: ReturnType<typeof resolveBundledToolchain> | undefined;
     const readBundle = () => bundled ??= resolveBundledToolchain(context.extensionUri.fsPath);
     let cnb: ReturnType<typeof hasCnbBundledIdentity> | undefined;
-    const readCnbBundle = async () => await (cnb ??= hasCnbBundledIdentity(context.extensionUri.fsPath)) ? readBundle() : undefined;
-    const updater = new WorkspaceToolchains(context, (force, keys) => managed.refreshScopes(keys, force), message => output.appendLine(message), readCnbBundle);
+    const usesCnb = () => cnb ??= hasCnbBundledIdentity(context.extensionUri.fsPath);
+    const updater = new WorkspaceToolchains(context, (force, keys) => managed.refreshScopes(keys, force), message => output.appendLine(message), {
+        active: usesCnb,
+        bundle: async () => await usesCnb() ? readBundle() : undefined,
+        readToken: async () => context.secrets.get(cnbReadToken),
+    });
     updates = updater;
     setManagedToolchainProvider(resource => updater.directory(resource));
     // 普通开发 VSIX 没有包内目录，继续使用原有托管安装。
-    setBundledToolchainProvider(readBundle, readCnbBundle);
+    setBundledToolchainProvider(readBundle);
     const configurationChanged = (event?: vscode.ConfigurationChangeEvent) => { void updater.configurationChanged(event).catch(error => output.appendLine(`[Toolchain update] ${String(error)}`)); };
     const configuration = new DebugConfigurations();
     context.subscriptions.push(
@@ -41,6 +46,25 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         vscode.workspace.onDidChangeConfiguration(event => {
             if (event.affectsConfiguration('teal.toolchain')) configurationChanged(event);
         }),
+        context.secrets.onDidChange(event => { if (event.key === cnbReadToken) configurationChanged(); }),
+        vscode.commands.registerCommand('teal.setCnbToolchainToken', () => reporter.guard(async () => {
+            requireExecution();
+            if (!await usesCnb()) throw new Error('The CNB read token is used by CNB-packaged Teal extensions.');
+            const input = await vscode.window.showInputBox({
+                title: 'CNB 工具链访问令牌',
+                prompt: '输入仅可读取 Teal CNB 发行的令牌；留空并确认可清除。令牌只存入 VS Code 安全存储。',
+                password: true,
+                ignoreFocusOut: true,
+            });
+            if (input === undefined) return;
+            if (input.trim()) {
+                await context.secrets.store(cnbReadToken, input.trim());
+                void vscode.window.showInformationMessage('CNB 工具链访问令牌已保存。可执行「Teal: 检查并更新 Teal 工具链」。');
+            } else {
+                await context.secrets.delete(cnbReadToken);
+                void vscode.window.showInformationMessage('已清除 CNB 工具链访问令牌。');
+            }
+        })),
         vscode.commands.registerCommand('teal.checkToolchainUpdates', () => reporter.guard(async () => {
             requireExecution();
             await updater.check();

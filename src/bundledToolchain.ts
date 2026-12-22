@@ -8,7 +8,7 @@ export interface BundledToolchain {
     provider?: 'cnb';
 }
 
-/** CNB 安装的工具链由 VSIX 升级；旧 GitHub 托管缓存不能覆盖同版本或默认选择。 */
+/** 判断 CNB 包内工具链能否为当前选择提供离线回退。 */
 export function usesCnbBundle(bundle: BundledToolchain | undefined, release: string): boolean {
     return bundle?.provider === 'cnb' && (release === 'latest' || bundle.release === release);
 }

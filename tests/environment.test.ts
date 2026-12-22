@@ -89,7 +89,7 @@ test('a valid bundled toolchain remains available when the managed update cannot
     }
 });
 
-test('a verified CNB bundle beats a stale managed toolchain unless a different historical tag or path was selected', async () => {
+test('an independently updated CNB toolchain replaces the bundle without changing the extension', async () => {
     const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-environment-cnb-')));
     const searchPath = process.env.PATH;
     try {
@@ -99,21 +99,22 @@ test('a verified CNB bundle beats a stale managed toolchain unless a different h
             await writeLocalToolchain(directory);
         }
         let managedReads = 0;
-        const preferred = async () => ({ directory: cnb, release: 'toolchain-v0.8.0', provider: 'cnb' as const });
-        environment.setBundledToolchainProvider(preferred, preferred);
-        environment.setManagedToolchainProvider(async () => { managedReads++; return managed; });
+        environment.setBundledToolchainProvider(async () => ({ directory: cnb, release: 'toolchain-v0.8.0', provider: 'cnb' as const }));
+        let installed: string | undefined;
+        environment.setManagedToolchainProvider(async () => { managedReads++; return installed; });
         process.env.PATH = path.join(root, 'missing');
-        for (release of ['latest', 'toolchain-v0.8.0']) {
-            assert.equal(await environment.executable('teal'), path.join(cnb, executableName('teal')));
-        }
-        assert.equal(managedReads, 0);
-        release = 'toolchain-v0.7.0';
+        assert.equal(await environment.executable('teal'), path.join(cnb, executableName('teal')));
+        installed = managed;
         assert.equal(await environment.executable('teal'), path.join(managed, executableName('teal')));
-        assert.equal(managedReads, 1);
+        assert.equal(managedReads, 2);
+        release = 'toolchain-v0.7.0';
+        installed = undefined;
+        await assert.rejects(environment.executable('teal'), /No Teal toolchain/);
+        assert.equal(managedReads, 3);
         configured = managed;
         release = 'latest';
         assert.equal(await environment.executable('teal'), path.join(managed, executableName('teal')));
-        assert.equal(managedReads, 1);
+        assert.equal(managedReads, 3);
     } finally {
         configured = ''; release = 'latest';
         environment.setManagedToolchainProvider(undefined);

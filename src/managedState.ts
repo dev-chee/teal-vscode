@@ -6,6 +6,7 @@ export interface ManagedState {
     target: ManagedToolchainTarget;
     repository?: string;
     releaseId?: number;
+    artifactIdentity?: string;
 }
 
 /** 缓存随宿主架构和 ABI 隔离；远程环境迁移后不能复用旧平台工具。 */
@@ -16,7 +17,10 @@ export function parseManagedState(value: unknown, hostTarget: ManagedToolchainTa
         || !isToolchainTarget(state.target) || state.target !== hostTarget) return undefined;
     if (state.repository !== undefined && typeof state.repository !== 'string') return undefined;
     if (state.releaseId !== undefined && (!Number.isSafeInteger(state.releaseId) || state.releaseId <= 0)) return undefined;
+    if (state.artifactIdentity !== undefined && (typeof state.artifactIdentity !== 'string'
+        || !/^[a-f0-9]{40}:[a-f0-9]{64}$/.test(state.artifactIdentity))) return undefined;
     return { directory: state.directory, release: state.release, target: state.target,
         ...(state.repository === undefined ? {} : { repository: state.repository }),
-        ...(state.releaseId === undefined ? {} : { releaseId: state.releaseId }) };
+        ...(state.releaseId === undefined ? {} : { releaseId: state.releaseId }),
+        ...(state.artifactIdentity === undefined ? {} : { artifactIdentity: state.artifactIdentity }) };
 }

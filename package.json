@@ -140,6 +140,12 @@
         "enablement": "isWorkspaceTrusted && teal.supported"
       },
       {
+        "command": "teal.setCnbToolchainToken",
+        "title": "配置 CNB 工具链访问令牌",
+        "category": "Teal",
+        "enablement": "isWorkspaceTrusted && teal.supported"
+      },
+      {
         "command": "teal.checkToolchainUpdates",
         "title": "检查并更新 Teal 工具链",
         "category": "Teal",
@@ -181,13 +187,13 @@
           "type": "string",
           "default": "latest",
           "scope": "machine-overridable",
-          "description": "固定工具链标签。CNB VSIX 的 latest 使用随包校验的工具链，随扩展升级；旧版托管工具链仍从 GitHub 获取。显式路径和完整 PATH 工具链优先。"
+          "description": "工具链发行选择。latest 独立追踪当前渠道的最新正式发行；也可固定 toolchain-vX.Y.Z。显式路径和完整 PATH 工具链优先。"
         },
         "teal.toolchain.autoUpdate": {
           "type": "boolean",
           "default": true,
           "scope": "machine-overridable",
-          "description": "自动安装和更新旧版 GitHub 托管工具链。CNB VSIX 内置的工具链随扩展升级；仅在受信任工作区运行。"
+          "description": "自动检查与更新托管工具链，不依赖插件升级。仅在受信任工作区运行；包内工具链提供离线回退。"
         },
         "teal.lsp.entryFiles": {
           "type": "array",

@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import { usesCnbBundle, type BundledToolchain } from './bundledToolchain';
 import { isLocalTealDocument } from './documents';
 import { isSupported } from './environment';
-import { currentManagedToolchainTarget, installManagedToolchain, loadManagedToolchain, updateManagedToolchain, type ManagedToolchainStorage } from './managedToolchain';
+import { currentManagedToolchainTarget, installManagedToolchain, loadManagedToolchain, updateManagedToolchain, type InstallOptions, type ManagedToolchainStorage } from './managedToolchain';
 import { isCompleteToolchain, resolveToolchain } from './toolchain';
 import { ToolchainUpdates, type UpdateSettings } from './toolchainUpdates';
 
@@ -17,6 +17,12 @@ interface Entry {
     resource: vscode.Uri | undefined;
     updates: ToolchainUpdates;
     bootstrap?: Promise<void>;
+}
+
+interface CnbProvider {
+    active: () => Promise<boolean>;
+    bundle: () => Promise<BundledToolchain | undefined>;
+    readToken: () => Promise<string | undefined>;
 }
 
 /** 文件夹独立调度，版本独立缓存；进程激活失败时恢复本窗口的旧选择。 */
@@ -36,18 +42,26 @@ export class WorkspaceToolchains {
         private readonly context: ManagedToolchainStorage,
         private readonly refresh: (force: boolean, keys: readonly string[]) => Promise<void>,
         private readonly log: (message: string) => void,
-        private readonly bundled?: () => Promise<BundledToolchain | undefined>,
+        private readonly cnb?: CnbProvider,
     ) {}
 
-    private storage(release: string): ManagedToolchainStorage {
-        if (release === 'latest') return this.context;
+    private storage(release: string, cnb: boolean): ManagedToolchainStorage {
+        const context = cnb ? { globalStorageUri: vscode.Uri.joinPath(this.context.globalStorageUri, 'cnb-toolchain') } : this.context;
+        if (release === 'latest') return context;
         const key = createHash('sha256').update(release).digest('hex');
-        return { globalStorageUri: vscode.Uri.joinPath(this.context.globalStorageUri, 'toolchain-releases', key) };
+        return { globalStorageUri: vscode.Uri.joinPath(context.globalStorageUri, 'toolchain-releases', key) };
+    }
+
+    private async catalog(): Promise<InstallOptions['cnb']> {
+        return this.cnb && await this.cnb.active()
+            ? { readToken: this.cnb.readToken, bundledVersion: (await this.cnb.bundle())?.release }
+            : undefined;
     }
 
     private async cached(release: string, excluded: readonly string[] = []): Promise<string | undefined> {
-        return await loadManagedToolchain(this.storage(release), release, excluded)
-            ?? (release === 'latest' ? undefined : await loadManagedToolchain(this.context, release, excluded));
+        const cnb = await this.catalog();
+        return await loadManagedToolchain(this.storage(release, !!cnb), release, excluded, release === 'latest' ? cnb?.bundledVersion : undefined)
+            ?? (release === 'latest' ? undefined : await loadManagedToolchain(this.storage('latest', !!cnb), release, excluded));
     }
 
     private load(release: string): Promise<string | undefined> {
@@ -69,9 +83,9 @@ export class WorkspaceToolchains {
         const configured = config.get<string>('toolchain.path', '').trim();
         const fromPath = configured ? undefined : await this.localPathToolchain();
         const release = toolchainRelease(resource);
-        const local = !!configured || isCompleteToolchain(fromPath) || usesCnbBundle(await this.bundled?.(), release);
+        const local = !!configured || isCompleteToolchain(fromPath);
         if (!local) await this.load(release);
-        return { trusted: vscode.workspace.isTrusted, supported: isSupported() && !!currentManagedToolchainTarget(),
+        return { trusted: vscode.workspace.isTrusted, supported: isSupported() && !!currentManagedToolchainTarget(await this.cnb?.active()),
             autoUpdate: config.get<boolean>('toolchain.autoUpdate', true), release,
             local };
     }
@@ -157,8 +171,9 @@ export class WorkspaceToolchains {
             const updates = new ToolchainUpdates({
                 settings: () => this.settings(resource),
                 install: async (release, options) => {
-                    const target = currentManagedToolchainTarget();
-                    return target ? (await updateManagedToolchain(this.storage(release), release, target, options))?.directory : undefined;
+                    const cnb = await this.catalog();
+                    const target = currentManagedToolchainTarget(!!cnb);
+                    return target ? (await updateManagedToolchain(this.storage(release, !!cnb), release, target, { ...options, cnb }))?.directory : undefined;
                 },
                 apply: (directory, release) => this.select(directory, release),
                 log: error => this.log(`[Toolchain update] ${String(error)}`),
@@ -202,7 +217,10 @@ export class WorkspaceToolchains {
                 if (directory) {
                     const selected = directory;
                     void this.select(selected, release, true).catch(error => this.log(`[Toolchain activation] ${String(error)}`));
-                } else directory = await updates.preparedDirectory(release);
+                } else if (!usesCnbBundle(await this.cnb?.bundle(), release)) {
+                    // 已有可用的包内工具时不等待远端；更新成功后会主动刷新 LSP。
+                    directory = await updates.preparedDirectory(release);
+                }
             }
             if (release === toolchainRelease(scope)) return directory;
         }
@@ -217,15 +235,11 @@ export class WorkspaceToolchains {
 
     async install(resource: vscode.Uri | undefined, report: (message: string) => void): Promise<{ release: string; target: string }> {
         const release = toolchainRelease(resource);
-        const target = currentManagedToolchainTarget();
+        const cnb = await this.catalog();
+        const target = currentManagedToolchainTarget(!!cnb);
         if (!target) throw new Error('No managed Teal toolchain matches this host architecture and ABI. Configure teal.toolchain.path manually.');
-        const bundled = await this.bundled?.();
-        if (bundled && usesCnbBundle(bundled, release)) {
-            report('This toolchain is included in the installed VSIX. Update the extension to upgrade it.');
-            return { release: bundled.release, target };
-        }
         await this.load(release);
-        const installed = await installManagedToolchain(this.storage(release), release, target, report, { canCommit: async () =>
+        const installed = await installManagedToolchain(this.storage(release, !!cnb), release, target, report, { cnb, canCommit: async () =>
             !this.stopped && vscode.workspace.isTrusted && toolchainRelease(resource) === release });
         await this.select(installed.directory, release);
         return installed;

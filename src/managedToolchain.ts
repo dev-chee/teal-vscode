@@ -12,6 +12,8 @@ import { inspectToolchain, isCompleteToolchain, toolNames } from './toolchain';
 import { validateToolchainArchiveTypes, verifyToolchainDistribution } from './toolchainDistributionCore.cjs';
 import { compareToolchainVersions } from './toolchainReleaseCore.cjs';
 import { downloadVerifiedAsset } from './toolchainTransferCore.cjs';
+import { cnbTargets, resolveSource, sourceClient, sourceRepository } from './cnbToolchainRelease.cjs';
+import { verifyExecutableTarget } from './toolchainExecutableCore.cjs';
 import distribution from './toolchain-targets.json';
 import { withManagedLock } from './managedLock';
 
@@ -94,11 +96,13 @@ async function pruneRetiredInstallations(root: string, retained: ReadonlySet<str
     }
 }
 
-async function readManagedState(context: ManagedToolchainStorage, release = 'latest', excluded: readonly string[] = []): Promise<ManagedState | undefined> {
+async function readManagedState(context: ManagedToolchainStorage, release = 'latest', excluded: readonly string[] = [],
+    minimum?: string): Promise<ManagedState | undefined> {
     const tag = release.trim() || 'latest';
     const excludedDirectories = new Set(await Promise.all(excluded.map(directory => realpath(directory).catch(() => directory))));
     for (const value of await readManagedRecords(context)) try {
         if (tag.toLowerCase() !== 'latest' && value.release !== tag) continue;
+        if (minimum && (compareToolchainVersions(value.release, minimum) ?? -1) < 0) continue;
         const toolchain = await inspectToolchain(value.directory);
         if (!isCompleteToolchain(toolchain) || excludedDirectories.has(toolchain.directory)) continue;
         await verifyToolchainDistribution(toolchain.directory, value.target);
@@ -107,8 +111,9 @@ async function readManagedState(context: ManagedToolchainStorage, release = 'lat
     return undefined;
 }
 
-export async function loadManagedToolchain(context: ManagedToolchainStorage, release = 'latest', excluded: readonly string[] = []): Promise<string | undefined> {
-    return (await readManagedState(context, release, excluded))?.directory;
+export async function loadManagedToolchain(context: ManagedToolchainStorage, release = 'latest', excluded: readonly string[] = [],
+    minimum?: string): Promise<string | undefined> {
+    return (await readManagedState(context, release, excluded, minimum))?.directory;
 }
 
 export async function installManagedToolchain(
@@ -123,8 +128,14 @@ export async function installManagedToolchain(
 
 export interface InstallOptions {
     signal?: AbortSignal;
+    /** CNB 来源独立于 GitHub 缓存；readToken 由扩展宿主的 SecretStorage 提供。 */
+    cnb?: { readToken: () => Promise<string | undefined>; bundledVersion?: string };
     /** 配置、信任或扩展生命周期发生变化时，提交前取消候选安装。 */
     canCommit?: () => Promise<boolean>;
+}
+
+function repositoryFor(options: InstallOptions): string {
+    return options.cnb ? sourceRepository : distribution.repository;
 }
 
 async function checkCommit(options: InstallOptions): Promise<void> {
@@ -142,13 +153,14 @@ export async function updateManagedToolchain(
     return withManagedLock(root, async signal => {
         const settings = { ...options, signal };
         await checkCommit(settings);
-        const existing = await readManagedState(context);
-        const identity = (state: ManagedState | undefined) => state ? `${state.directory}|${state.repository ?? ''}|${state.releaseId ?? ''}` : '';
+        const existing = await readManagedState(context, release, [], release === 'latest' ? options.cnb?.bundledVersion : undefined);
+        const repository = repositoryFor(options);
+        const identity = (state: ManagedState | undefined) => state ? `${state.directory}|${state.repository ?? ''}|${state.artifactIdentity ?? state.releaseId ?? ''}` : '';
         const latest = (release.trim() || 'latest').toLowerCase() === 'latest';
         if (!options.force) {
-            if (!latest && existing?.release === release && existing.repository === distribution.repository && existing.releaseId) return existing;
+            if (!latest && existing?.release === release && existing.repository === repository && (existing.releaseId || existing.artifactIdentity)) return existing;
             const stamp = await readFile(path.join(root, 'last-check.json'), 'utf8').then(value => JSON.parse(value)).catch(() => undefined);
-            if (existing && stamp?.repository === distribution.repository && stamp.release === release && stamp.target === target
+            if (existing && stamp?.repository === repository && stamp.release === release && stamp.target === target
                 && typeof stamp.time === 'number' && Date.now() >= stamp.time && Date.now() - stamp.time < (options.intervalMs ?? 6 * 60 * 60_000)
                 && stamp.installation === identity(existing)) return existing;
         }
@@ -156,7 +168,7 @@ export async function updateManagedToolchain(
         const record = async (state: ManagedState) => {
             const temporary = path.join(root, `.check-${randomUUID()}`);
             try {
-                await writeFile(temporary, JSON.stringify({ repository: distribution.repository, release, target, time, installation: identity(state) }));
+                await writeFile(temporary, JSON.stringify({ repository, release, target, time, installation: identity(state) }));
                 await rename(temporary, path.join(root, 'last-check.json'));
             } finally { await rm(temporary, { force: true }); }
         };
@@ -174,29 +186,49 @@ async function installLocked(
     const root = managedRoot(context);
     await checkCommit(options);
     report?.('Reading the Teal toolchain release metadata…');
-    const releaseInfo = await fetchRelease(release, options.signal);
-    const existing = await readManagedState(context);
-    await checkCommit(options);
+    const repository = repositoryFor(options);
     const latest = (release.trim() || 'latest').toLowerCase() === 'latest';
-    if (existing && existing.target === target && (latest && compareToolchainVersions(existing.release, releaseInfo.tag_name) === 1
-        || existing.release === releaseInfo.tag_name && existing.repository === distribution.repository && existing.releaseId === releaseInfo.id)) return existing;
-    const archiveName = releaseAssetName(target);
-    const archive = releaseInfo.assets.find((asset) => asset.name === archiveName);
-    if (!archive) throw new Error(`The release ${releaseInfo.tag_name} does not contain ${archiveName}.`);
+    const minimum = latest ? options.cnb?.bundledVersion : undefined;
+    const existing = await readManagedState(context, 'latest', [], minimum);
+    const client = options.cnb ? sourceClient(await options.cnb.readToken(), undefined, options.signal) : undefined;
+    const cnbRelease = client ? await resolveSource(client, release) : undefined;
+    const githubRelease = client ? undefined : await fetchRelease(release, options.signal);
+    const tag = cnbRelease?.tag ?? githubRelease!.tag_name;
+    await checkCommit(options);
+    if (minimum && (compareToolchainVersions(tag, minimum) ?? -1) < 0) {
+        if (existing) return existing;
+        throw new Error('The current CNB Release is older than the bundled toolchain; refusing to downgrade.');
+    }
+    const cnbAsset = cnbRelease?.assets[target];
+    const githubAsset = githubRelease?.assets.find(asset => asset.name === releaseAssetName(target));
+    const archiveName = cnbAsset?.name ?? githubAsset?.name;
+    if (!archiveName) throw new Error(`The release ${tag} does not contain a verified archive for ${target}.`);
+    const artifactIdentity = cnbAsset && cnbRelease ? `${cnbRelease.sha}:${cnbAsset.sha256}` : undefined;
+    if (existing && existing.target === target && existing.repository === repository) {
+        if (latest && compareToolchainVersions(existing.release, tag) === 1) return existing;
+        if (existing.release === tag) {
+            if (artifactIdentity && existing.artifactIdentity !== artifactIdentity) throw new Error('The CNB toolchain tag changed its source or archive; refusing to replace the installed release.');
+            if (artifactIdentity || existing.releaseId === githubRelease?.id) return existing;
+        }
+    }
 
     const installationId = randomUUID();
     const staging = path.join(root, `.staging-${installationId}`);
     // 每次安装独立成代，避免修复同标签时删除仍被其他窗口或进程使用的目录。
     const finalDirectory = path.join(root, 'installations', `${target}-${installationId}`);
-    const state: ManagedState = { directory: finalDirectory, release: releaseInfo.tag_name, target, repository: distribution.repository, releaseId: releaseInfo.id };
+    const state: ManagedState = { directory: finalDirectory, release: tag, target, repository,
+        ...(artifactIdentity ? { artifactIdentity } : { releaseId: githubRelease?.id }) };
     let retainedDirectories = new Set<string>();
     let publicationAttempted = false;
     let committed = false;
     try {
         await mkdir(staging, { recursive: true });
-        const archivePath = path.join(staging, archive.name);
-        report?.(`Downloading ${archive.name}…`);
-        await downloadVerifiedAsset(archive, archivePath, {
+        const archivePath = path.join(staging, archiveName);
+        report?.(`Downloading ${archiveName}…`);
+        if (client && cnbAsset) {
+            const { bytes } = await client.download(tag, cnbAsset, archivePath);
+            if (bytes !== cnbAsset.size) throw new Error('CNB toolchain archive length does not match the Release.');
+        } else await downloadVerifiedAsset(githubAsset!, archivePath, {
             headers: { Accept: 'application/octet-stream', 'User-Agent': 'teal-vscode' },
             signal: options.signal,
         });
@@ -207,6 +239,7 @@ async function installLocked(
         if (!toolchainRoot) throw new Error(`The downloaded release did not contain a complete Teal toolchain (${toolNames.join(', ')}).`);
         // 完成与 CI 相同的分发校验后，才允许替换目录和发布 current.json。
         await verifyToolchainDistribution(toolchainRoot, target);
+        if (client) await verifyExecutableTarget(path.join(toolchainRoot, target.startsWith('win32-') ? 'tealc.exe' : 'tealc'), target);
         await checkCommit(options);
         await mkdir(path.dirname(finalDirectory), { recursive: true });
         await rename(toolchainRoot, finalDirectory);
@@ -256,6 +289,7 @@ async function installLocked(
     }
 }
 
-export function currentManagedToolchainTarget(): ManagedToolchainTarget | undefined {
-    return currentToolchainTarget();
+export function currentManagedToolchainTarget(cnb = false): ManagedToolchainTarget | undefined {
+    const target = currentToolchainTarget();
+    return !cnb || (target && cnbTargets.includes(target)) ? target : undefined;
 }

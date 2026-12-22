@@ -1,11 +1,13 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, open as openFile, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { open } from 'yauzl';
+import { verifyExecutableTarget } from '../src/toolchainExecutableCore.cjs';
+export { verifyExecutableTarget } from '../src/toolchainExecutableCore.cjs';
 import { validateToolchainArchiveListing, validateToolchainArchiveTypes, verifyToolchainDistribution } from '../src/toolchainDistributionCore.cjs';
 import { stageBundledToolchain } from './bundled-toolchain.mjs';
 import { retainPackages } from './cnb-artifacts.mjs';
@@ -34,33 +36,6 @@ export function releaseIdentity(source, target) {
         repository: `https://cnb.cool/${sourceRepository}`, target, release: source.tag,
         source: { kind: 'cnb', sha: source.sha, buildId: source.buildId, pipelineId: asset.pipelineId, archiveSha256: asset.sha256 },
     };
-}
-
-/** Linux 可以校验其他平台的文件头，但不冒充目标平台原生运行验收。 */
-export async function verifyExecutableTarget(file, target) {
-    if (!cnbTargets.includes(target)) throw new Error(`Unknown CNB target: ${target}.`);
-    const handle = await openFile(file, 'r');
-    let matches = false;
-    try {
-        const header = Buffer.alloc(64);
-        if ((await handle.read(header, 0, header.length, 0)).bytesRead !== header.length) {
-            throw new Error(`Truncated tealc binary: ${target}.`);
-        }
-        const arm = target.endsWith('-arm64');
-        if (target.startsWith('win32-')) {
-            const offset = header.readUInt32LE(60);
-            const pe = Buffer.alloc(6);
-            matches = header.readUInt16LE() === 0x5a4d && offset >= 64
-                && (await handle.read(pe, 0, pe.length, offset)).bytesRead === pe.length
-                && pe.readUInt32LE() === 0x4550 && pe.readUInt16LE(4) === (arm ? 0xaa64 : 0x8664);
-        } else if (target.startsWith('darwin-')) {
-            matches = header.readUInt32LE() === 0xfeedfacf && header.readUInt32LE(4) === 0x0100000c;
-        } else {
-            matches = header.readUInt32BE() === 0x7f454c46 && header[4] === 2 && header[5] === 1
-                && header.readUInt16LE(18) === (arm ? 183 : 62);
-        }
-    } finally { await handle.close(); }
-    if (!matches) throw new Error(`tealc binary format or architecture does not match ${target}.`);
 }
 
 /** 逐条回读 VSIX：拒绝混包、错目标、缺文件和篡改。未选择的文件不展开。 */
@@ -301,20 +276,25 @@ async function main() {
     if (execFileSync('git', ['rev-parse', 'FETCH_HEAD'], { encoding: 'utf8' }).trim() !== head) {
         throw new Error('This build commit is no longer CNB main; start from the current commit.');
     }
-    const config = JSON.parse(await readFile('.cnb/extension-release.json', 'utf8'));
-    if (!stableTag.test(config.toolchainTag ?? '')) throw new Error('Set an exact upstream version in .cnb/extension-release.json.');
     const client = sourceClient(process.env.TEAL_CNB_READ_TOKEN);
-    const source = await resolveSource(client, config.toolchainTag);
     const buildId = process.env.CNB_BUILD_ID;
     if (action === 'package') {
         if (!process.env.CNB_TOKEN?.trim()) throw new Error('CNB_TOKEN is required to retain the verified packages.');
+        // 每次构建重新发现发布；一个构建内七个包只能使用同一个已核验快照。
+        const source = await resolveSource(client);
         await pack(source, client, version, head, buildId);
         const name = `teal-vscode-${version}-${buildId}.tar.gz`;
         const file = path.join(work, name);
         execFileSync('tar', ['-czf', file, '-C', output, 'release.json', ...cnbTargets.map(target => packageName(version, target))]);
         const hash = await retainPackages({ file, name, head, token: process.env.CNB_TOKEN });
         console.log(`Verified CNB commit attachment: ${name} (SHA-256 ${hash})`);
-    } else await publish(version, await verifyReceipt(source, version, head, buildId));
+    } else {
+        const recorded = JSON.parse(await readFile(receipt, 'utf8'))?.source?.tag;
+        if (!stableTag.test(recorded ?? '')) throw new Error('The package phase did not record a stable CNB toolchain tag.');
+        // 如果上游在打包与上传之间发布新版本，仍只上传本次验证通过的七个包。
+        const source = await resolveSource(client, recorded);
+        await publish(version, await verifyReceipt(source, version, head, buildId));
+    }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
