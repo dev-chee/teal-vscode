@@ -7,6 +7,7 @@ export interface LanguageGroup {
     documents: readonly { uri: string; path: string }[];
     /** 稳定范围选择器不随打开的文档集合改变。 */
     selectorSignature?: string;
+    foreground?: boolean;
 }
 
 export interface LanguageSession {
@@ -26,6 +27,7 @@ export interface LanguageSessionHost<Group extends LanguageGroup> {
 export class LanguageSessions<Group extends LanguageGroup> {
     private readonly sessions = new Map<string, { group: Group; root: string; signature: string; session: LanguageSession }>();
     private readonly dirtyRoots = new Set<string>();
+    private readonly forcedRoots = new Set<string>();
     private queue: Promise<void> = Promise.resolve();
     private timer: ReturnType<typeof setTimeout> | undefined;
     private forcePending = false;
@@ -69,6 +71,12 @@ export class LanguageSessions<Group extends LanguageGroup> {
         this.timer = setTimeout(() => { this.timer = undefined; void this.refresh().catch((error: unknown) => this.host.report(error)); }, 400);
     }
 
+    scheduleScopes(keys: readonly string[]): void {
+        if (this.stopping || !keys.length) return;
+        for (const key of keys) this.forcedRoots.add(key);
+        this.schedule();
+    }
+
     refresh(force = false): Promise<void> {
         return this.enqueue(force);
     }
@@ -100,6 +108,8 @@ export class LanguageSessions<Group extends LanguageGroup> {
         const groups = new Map((this.stopping ? [] : this.host.groups()).map((group) => [group.key, group]));
         const dirty = new Set(this.dirtyRoots);
         for (const key of dirty) if (!keys || keys.has(key)) this.dirtyRoots.delete(key);
+        const scopedForce = new Set(this.forcedRoots);
+        for (const key of scopedForce) if (!keys || keys.has(key)) this.forcedRoots.delete(key);
         force ||= this.forcePending;
         if (!keys) this.forcePending = false;
         const signature = (group: Group) => group.selectorSignature ?? group.documents.map((document) => document.uri).sort().join('\n');
@@ -113,7 +123,7 @@ export class LanguageSessions<Group extends LanguageGroup> {
             // 仅复核一次根身份，不重新解析原有文档或重启正常的根。
             const rootChanged = !!group && documentSetChanged && current.signature === signature(group)
                 && (await realpath(group.root).catch(() => undefined)) !== current.root;
-            if (!group || force || dirty.has(key) || rootChanged || current.signature !== signature(group) || strict && !current.session.isRunning()) {
+            if (!group || force || scopedForce.has(key) || dirty.has(key) || rootChanged || current.signature !== signature(group) || (strict || documentSetChanged) && !current.session.isRunning()) {
                 try { await this.stop(key, current.session); }
                 catch (error) { failures.push(error); }
             } else {
@@ -121,10 +131,25 @@ export class LanguageSessions<Group extends LanguageGroup> {
             }
         }
         if (failures.length) throw new AggregateError(failures, 'Some Teal language sessions could not be stopped.');
-        for (const [key, group] of groups) {
-            if (keys && !keys.has(key)) continue;
-            if (this.stopping) break;
-            if (this.sessions.has(key)) continue;
+        const pending = [...groups].filter(([key]) => (!keys || keys.has(key)) && !this.sessions.has(key));
+        const disjoint = async (left: Group, right: Group): Promise<boolean> => {
+            const [a, b] = await Promise.all([left.root, right.root].map(root => realpath(root).catch(() => undefined)));
+            return !!a && !!b && [left.root, a].every(l =>
+                [right.root, b].every(r => !isWithinRoot(l, r) && !isWithinRoot(r, l)));
+        };
+        // 前台根不与后台根争抢首次初始化。只有和排在前面的根均不重叠时
+        // 才能提前，保留嵌套及物理别名的既有归属顺序。
+        const foreground = pending.findIndex(([, group]) => group.foreground);
+        if (foreground > 0) {
+            const selected = pending[foreground];
+            let canMove = true;
+            for (const [, earlier] of pending.slice(0, foreground)) {
+                if (!await disjoint(selected[1], earlier)) { canMove = false; break; }
+            }
+            if (canMove) pending.unshift(...pending.splice(foreground, 1));
+        }
+        const start = async ([key, group]: [string, Group]) => {
+            if (this.stopping) return;
             try {
                 const documentSignature = signature(group);
                 const session = await this.host.start(group);
@@ -135,6 +160,17 @@ export class LanguageSessions<Group extends LanguageGroup> {
                 this.host.report(error);
                 if (strict) failures.push(error);
             }
+        };
+        for (let i = 0; i < pending.length && !this.stopping;) {
+            const first = pending[i], second = pending[i + 1];
+            let batch = [first];
+            // 仅独立物理后台根并发启动，最多两个进程。
+            if (second && !first[1].foreground && !second[1].foreground && await disjoint(first[1], second[1])) {
+                batch = [first, second];
+            }
+            const results = await Promise.allSettled(batch.map(start));
+            for (const result of results) if (result.status === 'rejected') failures.push(result.reason);
+            i += batch.length;
         }
         if (failures.length) throw new AggregateError(failures, 'Some Teal language sessions could not be started.');
     }

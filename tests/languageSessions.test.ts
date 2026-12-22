@@ -335,3 +335,116 @@ test('a stable selector still restarts when its workspace link is retargeted', a
         assert.equal(starts, 2);
     } finally { await manager.dispose(); }
 });
+
+
+test('scope-specific settings restart only the affected root and survive unrelated refreshes', async () => {
+    const f = await fixture();
+    try {
+        f.manager.scheduleScopes([f.child.key]);
+        await f.manager.refreshScopes([f.parent.key]);
+        assert.equal(f.count(f.parent), 1);
+        assert.equal(f.count(f.child), 1);
+        await f.manager.refresh();
+        assert.equal(f.count(f.parent), 1);
+        assert.equal(f.count(f.child), 2);
+        f.manager.scheduleScopes([f.parent.key]);
+        f.manager.scheduleScopes([f.child.key]);
+        await f.manager.refresh();
+        assert.equal(f.count(f.parent), 2);
+        assert.equal(f.count(f.child), 3);
+    } finally { await f.dispose(); }
+});
+
+
+test('disjoint physical roots start in bounded parallel batches', { timeout: 5000 }, async t => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-disjoint-roots-')));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const groups = await Promise.all(Array.from({ length: 5 }, async (_, i) => {
+        const directory = path.join(root, String(i));
+        await mkdir(directory);
+        return { key: String(i), root: directory, documents: [document(path.join(directory, 'main.tl'))] };
+    }));
+    const firstPair = deferred();
+    let count = 0, active = 0, peak = 0;
+    const manager = new LanguageSessions({ groups: () => groups, report: error => { throw error; },
+        start: async () => {
+            count++; active++; peak = Math.max(peak, active);
+            if (count === 2) firstPair.resolve();
+            if (count <= 2) await firstPair.promise;
+            await new Promise(resolve => setImmediate(resolve));
+            active--;
+            return { isRunning: () => true, async dispose() {} };
+        } });
+    try {
+        await manager.refresh();
+        assert.equal(count, 5);
+        assert.equal(peak, 2);
+    } finally { firstPair.resolve(); await manager.dispose(); }
+});
+
+test('linked and nested physical roots remain sequential even when editor roots are disjoint', async t => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-overlap-roots-')));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const parent = path.join(root, 'parent'), nested = path.join(parent, 'nested'), alias = path.join(root, 'alias');
+    await mkdir(nested, { recursive: true }); await symlink(nested, alias, 'junction');
+    const groups = [parent, alias].map((directory, i) => ({ key: String(i), root: directory, documents: [document(path.join(directory, 'main.tl'))] }));
+    let running = 0, peak = 0;
+    const manager = new LanguageSessions({ groups: () => groups, report: error => { throw error; },
+        start: async () => {
+            running++; peak = Math.max(peak, running);
+            await new Promise(resolve => setImmediate(resolve));
+            running--;
+            return { isRunning: () => true, async dispose() {} };
+        } });
+    try {
+        await manager.refresh();
+        assert.equal(peak, 1);
+    } finally { await manager.dispose(); }
+});
+
+
+test('foreground workspace starts first without competing with background roots', async t => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-foreground-roots-')));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const groups = await Promise.all(Array.from({ length: 3 }, async (_, i) => {
+        const directory = path.join(root, String(i));
+        await mkdir(directory);
+        return { key: String(i), root: directory, foreground: i === 1, documents: [document(path.join(directory, 'main.tl'))] };
+    }));
+    const order: string[] = [];
+    let foregroundDone = false;
+    const manager = new LanguageSessions({ groups: () => groups, report: error => { throw error; },
+        start: async group => {
+            order.push(group.key);
+            if (group.foreground) {
+                await new Promise(resolve => setImmediate(resolve));
+                foregroundDone = true;
+            } else assert.ok(foregroundDone, 'active editor deserves its initial startup resources');
+            return { isRunning: () => true, async dispose() {} };
+        } });
+    try {
+        await manager.refresh();
+        assert.equal(order[0], '1');
+        assert.deepEqual(order.slice(1).sort(), ['0', '2']);
+    } finally { await manager.dispose(); }
+});
+
+
+test('a new document in a stable scope retries a stopped server', async t => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'teal-stopped-stable-')));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    let groups = [{ key: 'root', root, selectorSignature: 'stable', documents: [document(path.join(root, 'main.tl'))] }];
+    let running = true, count = 0;
+    const manager = new LanguageSessions({
+        groups: () => groups, report: error => { throw error; },
+        start: async () => { count++; running = true; return { isRunning: () => running, async dispose() { running = false; } }; },
+    });
+    try {
+        await manager.refresh();
+        running = false;
+        groups = [{ ...groups[0], documents: [...groups[0].documents, document(path.join(root, 'other.tl'))] }];
+        await manager.refresh();
+        assert.equal(count, 2);
+        assert.equal(running, true);
+    } finally { await manager.dispose(); }
+});

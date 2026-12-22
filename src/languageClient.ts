@@ -52,8 +52,11 @@ export class LanguageClients {
             vscode.workspace.onDidChangeConfiguration((event) => {
                 if (event.affectsConfiguration('teal')) reporter.reset();
                 // 运行参数、工具链自动更新开关等不会改变已启动 LSP 的配置。
-                if (event.affectsConfiguration('teal.lsp') || event.affectsConfiguration('teal.toolchain.path')
-                    || event.affectsConfiguration('teal.toolchain.release')) this.sessions.schedule(true);
+                const sections = ['teal.lsp', 'teal.toolchain.path', 'teal.toolchain.release'];
+                if (sections.some(section => event.affectsConfiguration(section))) {
+                    this.sessions.scheduleScopes(this.groups().filter(group =>
+                        sections.some(section => event.affectsConfiguration(section, group.folder.uri))).map(group => group.key));
+                }
             }),
         ];
     }
@@ -75,7 +78,10 @@ export class LanguageClients {
             group.documents.push({ uri: document.uri.toString(), path: document.uri.fsPath });
             groups.set(key, group);
         }
+        const activeDocument = vscode.window?.activeTextEditor?.document;
+        const activeUri = activeDocument && isLocalTealDocument(activeDocument) ? activeDocument.uri.toString() : undefined;
         for (const group of groups.values()) {
+            group.foreground = activeUri !== undefined && group.documents.some(document => document.uri === activeUri);
             // 工作区叶根使用稳定递归选择器；非工作区文件按其直属目录分组。
             // 包含嵌套工作区的父根保留精确文档选择器，避免两个客户端同时
             // 处理子根的缓冲区及请求（VS Code glob 不支持整棵子树排除）。
