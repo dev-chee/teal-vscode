@@ -8,7 +8,7 @@ import { pipeline } from 'node:stream/promises';
 import test from 'node:test';
 import { ZipFile } from 'yazl';
 import { retainPackages } from './cnb-artifacts.mjs';
-import { marketplaceTargets, pendingUploads, releaseIdentity, verifyExecutableTarget, verifyPackagedVsix, visitSourceGroups } from './cnb-extension.mjs';
+import { initializePackDirectories, marketplaceTargets, pendingUploads, releaseIdentity, verifyExecutableTarget, verifyPackagedVsix, visitSourceGroups } from './cnb-extension.mjs';
 import { cnbTargets, cnbAssetTargets, cnbAssetTargetsForTag, cnbSourceAsset, cnbRustTarget, legacyTag, legacySha, requireCnbContext, resolveSource, sourceAssets, sourceClient } from './cnb-source.mjs';
 import { elfFixture } from '../tests/helpers/toolchainFixture.cjs';
 import { verifyCnbToolchain } from '../src/toolchainExecutableCore.cjs';
@@ -312,5 +312,18 @@ test('0.7.0 legacy layout verifies all four static executables for both Linux ho
         await writeFile(path.join(root, 'teal-dap'), elfFixture(62, 3));
         await assert.rejects(verifyCnbToolchain(root, 'linux-x64', legacyTag), /interpreter/);
         await assert.rejects(verifyCnbToolchain(root, 'linux-x64', tag), /metadata/);
+    } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+test('fresh CI checkout creates the parent target directory without reusing old output', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'teal-cnb-fresh-'));
+    try {
+        const work = path.join(root, 'target', 'cnb-vsix-work');
+        const output = path.join(root, 'target', 'cnb-vsix');
+        await initializePackDirectories(work, output);
+        await writeFile(path.join(output, 'frozen'), 'artifact');
+        await assert.rejects(initializePackDirectories(work, output), { code: 'EEXIST' });
+        assert.equal(await readFile(path.join(output, 'frozen'), 'utf8'), 'artifact');
     } finally { await rm(root, { recursive: true, force: true }); }
 });

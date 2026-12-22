@@ -163,10 +163,17 @@ export async function visitSourceGroups(prepare, visit, tag = '') {
     }
 }
 
+export async function initializePackDirectories(workDir, outputDir) {
+    // 全新 CI 检出尚未创建 target/，但不复用上次输出。
+    await mkdir(path.dirname(workDir), { recursive: true });
+    await mkdir(path.dirname(outputDir), { recursive: true });
+    await mkdir(workDir);
+    await mkdir(outputDir);
+}
+
 async function pack(source, client, version, head, buildId) {
     // 不复用上次输出，不删除开发者自己的 dist/toolchain。
-    await mkdir(work);
-    await mkdir(output);
+    await initializePackDirectories(work, output);
     run('scripts/build.mjs', ['--production']);
     const expectedExtension = await fileDigest('dist/extension.js');
     const files = {};
