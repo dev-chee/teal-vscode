@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { isLocalTealDocument } from './documents';
 import { toolInvocation, isSupported } from './environment';
+import { whitespaceEdits } from './formattingEdits';
 
 /** 向当前工作区的格式化器发送内存正文，仅应用仍对应当前版本的完整编辑。 */
 export async function provideFormattingEdits(document: vscode.TextDocument, token: vscode.CancellationToken): Promise<vscode.TextEdit[]> {
@@ -33,6 +34,10 @@ export async function provideFormattingEdits(document: vscode.TextDocument, toke
             child.stdin?.end(source, 'utf8');
         });
         if (document.isClosed || document.version !== version || token.isCancellationRequested || formatted === source) return [];
+        // 小文件保持原有单编辑快速路径；大文件尝试线性空白差分。
+        const edits = source.length >= 4096 ? whitespaceEdits(source, formatted) : undefined;
+        if (edits) return edits.map(edit => vscode.TextEdit.replace(
+            new vscode.Range(document.positionAt(edit.start), document.positionAt(edit.end)), edit.newText));
         return [vscode.TextEdit.replace(new vscode.Range(document.positionAt(0), document.positionAt(source.length)), formatted)];
     } catch (error) {
         if (token.isCancellationRequested) return [];
