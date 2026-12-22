@@ -40,7 +40,8 @@ export class LanguageClients {
             vscode.workspace.onDidOpenTextDocument(document => {
                 if (isLocalTealDocument(document)) {
                     localDocuments.add(document.uri.toString());
-                    this.sessions.schedule();
+                    const folder = vscode.workspace.getWorkspaceFolder(document.uri);
+                    this.sessions.scheduleOpening((folder?.uri ?? vscode.Uri.file(path.dirname(document.uri.fsPath))).toString());
                 }
             }),
             vscode.workspace.onDidCloseTextDocument(document => {

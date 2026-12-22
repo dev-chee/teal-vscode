@@ -30,6 +30,7 @@ export class LanguageSessions<Group extends LanguageGroup> {
     private readonly forcedRoots = new Set<string>();
     private queue: Promise<void> = Promise.resolve();
     private timer: ReturnType<typeof setTimeout> | undefined;
+    private timerUrgent = false;
     private forcePending = false;
     private stopping = false;
 
@@ -63,12 +64,24 @@ export class LanguageSessions<Group extends LanguageGroup> {
         return owner?.key;
     }
 
-    schedule(force = false): void {
+    schedule(force = false, urgent = false): void {
         if (this.stopping) return;
         // 全量刷新也覆盖正在启动、尚未登记到 sessions 的会话。
         this.forcePending ||= force;
+        // 首次打开新根时不能把启动推迟到普通刷新防抖的末端；
+        // 后续事件不再延长已经安排的快速启动，仍合并短时批量打开。
+        if (this.timer && this.timerUrgent) return;
         if (this.timer) clearTimeout(this.timer);
-        this.timer = setTimeout(() => { this.timer = undefined; void this.refresh().catch((error: unknown) => this.host.report(error)); }, 400);
+        this.timerUrgent = urgent;
+        this.timer = setTimeout(() => {
+            this.timer = undefined;
+            this.timerUrgent = false;
+            void this.refresh().catch((error: unknown) => this.host.report(error));
+        }, urgent ? 50 : 400);
+    }
+
+    scheduleOpening(key: string): void {
+        this.schedule(false, !this.sessions.get(key)?.session.isRunning());
     }
 
     scheduleScopes(keys: readonly string[]): void {

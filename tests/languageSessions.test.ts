@@ -448,3 +448,24 @@ test('a new document in a stable scope retries a stopped server', async t => {
         assert.equal(running, true);
     } finally { await manager.dispose(); }
 });
+
+
+test('new root opening accelerates an ordinary refresh without extending its deadline', async t => {
+    const f = await fixture(false);
+    f.groups.splice(1);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+        f.manager.schedule();
+        f.manager.scheduleOpening(f.parent.key);
+        // Normal events and further root openings must not delay the urgent deadline.
+        f.manager.schedule();
+        f.manager.scheduleOpening(f.child.key);
+        t.mock.timers.tick(49);
+        assert.equal(f.created.length, 0);
+        t.mock.timers.tick(1);
+        await Promise.resolve();
+        assert.equal(f.created.length, 1, 'urgent timer enqueued startup at 50 ms');
+        await f.manager.refresh();
+        assert.equal(f.created.length, 1);
+    } finally { await f.dispose(); t.mock.timers.reset(); }
+});
