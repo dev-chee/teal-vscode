@@ -10,7 +10,7 @@ import { ZipFile } from 'yazl';
 import { retainPackages } from './cnb-artifacts.mjs';
 import { initializePackDirectories, marketplaceTargets, pendingUploads, releaseIdentity, verifyExecutableTarget, verifyPackagedVsix, visitSourceGroups } from './cnb-extension.mjs';
 import { cnbTargets, cnbAssetTargets, cnbAssetTargetsForTag, cnbSourceAsset, cnbRustTarget, legacyTag, legacySha, requireCnbContext, resolveSource, sourceAssets, sourceClient } from './cnb-source.mjs';
-import { elfFixture } from '../tests/helpers/toolchainFixture.cjs';
+import { elfFixture, elfInterpreterFixture } from '../tests/helpers/toolchainFixture.cjs';
 import { verifyCnbToolchain } from '../src/toolchainExecutableCore.cjs';
 
 const head = 'a'.repeat(40);
@@ -282,9 +282,10 @@ test('only the exact published 0.7.0 snapshot may use the historical nine-asset 
     const source = make().resolve();
     assert.deepEqual(Object.keys(source.assets), cnbAssetTargetsForTag(legacyTag));
     for (const arch of ['x64', 'arm64']) {
-        assert.equal(cnbSourceAsset(source, `linux-${arch}`), cnbSourceAsset(source, `alpine-${arch}`));
-        assert.equal(releaseIdentity(source, `linux-${arch}`).source.assetTarget, `alpine-${arch}`);
-        assert.match(cnbSourceAsset(source, `linux-${arch}`).name, /linux-musl/);
+        assert.notEqual(cnbSourceAsset(source, `linux-${arch}`), cnbSourceAsset(source, `alpine-${arch}`));
+        assert.equal(releaseIdentity(source, `linux-${arch}`).source.assetTarget, `linux-${arch}`);
+        assert.match(cnbSourceAsset(source, `linux-${arch}`).name, /linux-gnu/);
+        assert.match(cnbSourceAsset(source, `alpine-${arch}`).name, /linux-musl/);
     }
     for (const change of [
         f => { f.provenance.sha = f.gitTag.commit.id = head; },
@@ -302,19 +303,25 @@ test('only the exact published 0.7.0 snapshot may use the historical nine-asset 
     assert.deepEqual(packages.sort(), [...cnbTargets].sort());
 });
 
-test('0.7.0 legacy layout verifies all four static executables for both Linux hosts', async () => {
-    const root = await mkdtemp(path.join(tmpdir(), 'teal-cnb-070-static-'));
+test('0.7.0 checks each historical Linux loader while newer tools still require static ELF', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'teal-cnb-070-abi-'));
     try {
-        await writeFile(path.join(root, 'toolchain.json'), JSON.stringify({ version: 2, buildVersion: '0.7.0', target: cnbRustTarget('linux-x64') }));
-        for (const name of ['teal', 'teal-fmt', 'teal-lsp', 'teal-dap']) await writeFile(path.join(root, name), elfFixture(62));
-        await verifyCnbToolchain(root, 'linux-x64', legacyTag);
-        await verifyCnbToolchain(root, 'alpine-x64', legacyTag);
-        await writeFile(path.join(root, 'teal-dap'), elfFixture(62, 3));
-        await assert.rejects(verifyCnbToolchain(root, 'linux-x64', legacyTag), /interpreter/);
-        await assert.rejects(verifyCnbToolchain(root, 'linux-x64', tag), /metadata/);
+        for (const [host, machine, interpreter] of [
+            ['linux-x64', 62, '/lib64/ld-linux-x86-64.so.2'],
+            ['linux-arm64', 183, '/lib/ld-linux-aarch64.so.1'],
+            ['alpine-x64', 62, '/lib/ld-musl-x86_64.so.1'],
+            ['alpine-arm64', 183, undefined],
+        ]) {
+            await writeFile(path.join(root, 'toolchain.json'), JSON.stringify({ version: 2, buildVersion: '0.7.0', target: cnbRustTarget(host, legacyTag) }));
+            const bytes = interpreter ? elfInterpreterFixture(machine, interpreter) : elfFixture(machine);
+            for (const name of ['teal', 'teal-fmt', 'teal-lsp', 'teal-dap']) await writeFile(path.join(root, name), bytes);
+            await verifyCnbToolchain(root, host, legacyTag);
+            await writeFile(path.join(root, 'teal-dap'), elfInterpreterFixture(machine, '/lib/invalid-loader.so'));
+            await assert.rejects(verifyCnbToolchain(root, host, legacyTag), /interpreter/);
+            await assert.rejects(verifyCnbToolchain(root, host, tag), /metadata/);
+        }
     } finally { await rm(root, { recursive: true, force: true }); }
 });
-
 
 test('fresh CI checkout creates the parent target directory without reusing old output', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'teal-cnb-fresh-'));

@@ -35,7 +35,7 @@ export function releaseIdentity(source, target) {
     return {
         repository: `https://cnb.cool/${sourceRepository}`, target, release: source.tag,
         source: { kind: 'cnb', sha: source.sha, buildId: source.buildId, pipelineId: asset.pipelineId, archiveSha256: asset.sha256,
-            assetTarget: cnbAssetTarget(target, source.tag), rustTarget: cnbRustTarget(target) },
+            assetTarget: cnbAssetTarget(target, source.tag), rustTarget: cnbRustTarget(target, source.tag) },
     };
 }
 

@@ -52,4 +52,13 @@ function elfFixture(machine, segmentType = 0, dynamicTag = 0n) {
     return bytes;
 }
 
-module.exports = { runtimeResources, writeRuntimeFixture, elfFixture };
+function elfInterpreterFixture(machine, interpreter) {
+    const bytes = elfFixture(machine, 3);
+    const value = globalThis.Buffer.from(interpreter + '\0');
+    if (value.length > 32) throw new Error('fixture interpreter too long');
+    bytes.writeBigUInt64LE(BigInt(value.length), 152);
+    value.copy(bytes, 176);
+    return bytes;
+}
+
+module.exports = { runtimeResources, writeRuntimeFixture, elfFixture, elfInterpreterFixture };

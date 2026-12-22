@@ -8,7 +8,7 @@ export interface ManagedState {
     repository?: string;
     releaseId?: number;
     artifactIdentity?: string;
-    /** 新五资产 CNB 合同；旧代次没有此标记，仍可按历史合同离线恢复。 */
+    /** CNB 资产标识（含正式 0.7.0 历史 ABI）；旧代次没有此标记，仍可离线恢复。 */
     cnbStaticAsset?: string;
 }
 

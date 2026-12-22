@@ -32,7 +32,7 @@ main:
         - *install
         - *verify
         - &package
-          name: build-seven-vsix-from-five-toolchains
+          name: build-seven-vsix-from-verified-toolchains
           timeout: 50m
           imports:
             - https://cnb.cool/teal-si/teal-vscode-deploy-secrets/-/blob/main/toolchain-read.yml

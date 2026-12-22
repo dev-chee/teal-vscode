@@ -40,10 +40,11 @@
 
 插件 0.4.0 在上游 Latest Release 仍为 `toolchain-v0.7.0` 时允许使用原始九资产合同。
 仅接受正式标签指向的 `4cc3fe214517be2d92da518ab318ee6e339de216` 和 `release` 来源；核对九份归档、回执名称、摘要、标签与手册附件，
-只下载其中 Windows x64/ARM64、原 `alpine-x64`/`alpine-arm64` 静态 musl 和 macOS ARM64 五份归档。
-Linux 与 Alpine 共用各架构的原始 Alpine 资产，记录真实旧资产标识，四个独立工具入口全部通过格式、架构、静态链接与完整性校验。
+只下载其中 Windows x64/ARM64、Linux GNU x64/ARM64、Alpine musl x64/ARM64 与 macOS ARM64 七份归档。
+0.7.0 的 GNU x64/ARM64 与 Alpine x64 使用各自的动态加载器（Alpine ARM64 为静态 ELF），不得跨 libc 复用；记录实际资产标识，四个独立工具入口全部通过格式、架构、对应 ABI 与完整性校验。
+此次 GNU x64 四工具最高要求 GLIBC_2.35；CNB Bookworm 原生协议测试仍是发布门禁。
 新版工具链仍必须满足五资产与 multicall 合同；自动更新发现新版后正常切换，不固定在 0.7.0。
-其他旧九资产、GNU 或错配归档仍拒绝。
+其他旧九资产或错配归档仍拒绝；新版仍拒绝 GNU 或动态加载器。
 同版本已存在时，只接受从 Marketplace 回读后摘要完全相同的 VSIX；无法比对或发现不同内容就停下，
 不能用 `--skip-duplicate` 掩盖冲突。若仅部分平台上传成功，先保留原 CNB 构建 URL、ID、附件及摘要；
 只有保留相同构建工作区才可重试该发布阶段。若 CNB 重试不给原文件，由发布负责人核对冻结的附件后

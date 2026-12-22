@@ -11,7 +11,7 @@ import type { ExtensionContext } from 'vscode';
 import { currentManagedToolchainTarget, installManagedToolchain, loadManagedToolchain, updateManagedToolchain } from '../src/managedToolchain';
 import { executableName, toolchainTargets } from '../src/platform';
 import { releaseAssetName } from '../src/toolchainDownloadCore';
-import { elfFixture, writeRuntimeFixture } from './helpers/toolchainFixture.cjs';
+import { elfFixture, elfInterpreterFixture, writeRuntimeFixture } from './helpers/toolchainFixture.cjs';
 import { cnbAssetTargets, cnbAssetTarget, cnbRustTarget, legacySha } from '../src/cnbToolchainRelease.cjs';
 
 const target = currentManagedToolchainTarget();
@@ -104,10 +104,12 @@ test('same extension installs and refreshes successive CNB releases, preserving 
                     native = Buffer.from(elfFixture(arm ? 183 : 62));
                 }
                 const legacy = version === '0.7.0';
+                if (legacy && target.startsWith('linux-')) native = Buffer.from(elfInterpreterFixture(arm ? 183 : 62, arm ? '/lib/ld-linux-aarch64.so.1' : '/lib64/ld-linux-x86-64.so.2'));
+                if (legacy && target === 'alpine-x64') native = Buffer.from(elfInterpreterFixture(62, '/lib/ld-musl-x86_64.so.1'));
                 const executables = legacy ? ['teal', 'teal-fmt', 'teal-lsp', 'teal-dap'] : ['tealc'];
                 const resources: Record<string, string | Buffer> = {
                     ...Object.fromEntries(executables.map(name => [name + (windows ? '.exe' : ''), native])),
-                    'toolchain.json': JSON.stringify({ version: 2, buildVersion: version, target: cnbRustTarget(target), ...(legacy ? {} : { executableLayout: 'multicall-v1' }) }),
+                    'toolchain.json': JSON.stringify({ version: 2, buildVersion: version, target: cnbRustTarget(target, legacy ? 'toolchain-v0.7.0' : ''), ...(legacy ? {} : { executableLayout: 'multicall-v1' }) }),
                     'LICENSE.txt': 'fixture license', 'NOTICE.txt': 'fixture notice', 'runtime/config/config.toml': marker,
                     ...Object.fromEntries(['data', 'device', 'net', 'system'].map(name => [`runtime/packages/${name}/package.toml`, marker])),
                 };

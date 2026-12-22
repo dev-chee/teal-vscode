@@ -18,11 +18,11 @@ const legacyRustTargets = Object.freeze(Object.fromEntries(Object.entries(requir
 const cnbTargets = Object.freeze([...cnbAssetTargets, 'alpine-x64', 'alpine-arm64']);
 function cnbAssetTarget(target, tag = '') {
     if (!cnbTargets.includes(target)) throw new Error(`Unknown CNB target: ${target}.`);
-    if (tag === legacyTag && /^(linux|alpine)-/.test(target)) return target.replace(/^linux-/, 'alpine-');
+    if (tag === legacyTag) return target;
     return target.startsWith('alpine-') ? target.replace('alpine-', 'linux-') : target;
 }
-function cnbRustTarget(target) {
-    return cnbRustTargets[cnbAssetTarget(target)];
+function cnbRustTarget(target, tag = '') {
+    return (tag === legacyTag ? legacyRustTargets : cnbRustTargets)[cnbAssetTarget(target, tag)];
 }
 function cnbSourceAsset(source, target) {
     return source.assets[cnbAssetTarget(target, source.tag)];

@@ -11,18 +11,51 @@ async function readRange(handle, size, offset, length) {
     return bytes;
 }
 
-/** 核对 musl Linux 二进制不依赖加载器或外部库；静态 PIE 的动态重定位表可保留。 */
-async function verifyStaticElf(handle, header) {
+/** 有界校验 ELF 可执行文件及程序头表。 */
+async function executableSegments(handle, header) {
     const { size } = await handle.stat();
     if (!Number.isSafeInteger(size) || header[6] !== 1 || header.readUInt32LE(20) !== 1
         || ![2, 3].includes(header.readUInt16LE(16)) || header.readBigUInt64LE(24) === 0n
         || header.readUInt16LE(52) !== 64 || header.readUInt16LE(54) !== 56) {
-        throw new Error('Expected a static musl ELF executable.');
+        throw new Error('Expected a valid ELF executable.');
     }
     const count = header.readUInt16LE(56);
     const offset = header.readBigUInt64LE(32);
     if (count === 0 || count === 0xffff || offset < 64n) throw new Error('Invalid ELF program header table.');
     const segments = await readRange(handle, size, offset, count * 56);
+    return { size, count, segments };
+}
+
+/** 0.7.0 历史资产使用其实际 libc 和加载器，禁止把动态 musl 归档交给 GNU 宿主。 */
+async function verifyLegacyLinuxElf(handle, header, target) {
+    if (target === 'alpine-arm64') return verifyStaticElf(handle, header);
+    const expected = {
+        'linux-x64': '/lib64/ld-linux-x86-64.so.2',
+        'linux-arm64': '/lib/ld-linux-aarch64.so.1',
+        'alpine-x64': '/lib/ld-musl-x86_64.so.1',
+    }[target];
+    if (!expected) throw new Error(`Unexpected historical Linux target: ${target}.`);
+    const { size, count, segments } = await executableSegments(handle, header);
+    let executable = false, interpreter = false;
+    for (let index = 0; index < count; index++) {
+        const segment = segments.subarray(index * 56, (index + 1) * 56);
+        const type = segment.readUInt32LE();
+        if (type === 1 && (segment.readUInt32LE(4) & 1)) executable = true;
+        if (type !== 3) continue;
+        const length = segment.readBigUInt64LE(32);
+        const expectedBytes = Buffer.from(expected + '\0');
+        if (interpreter || length !== BigInt(expectedBytes.length)
+            || !(await readRange(handle, size, segment.readBigUInt64LE(8), Number(length))).equals(expectedBytes)) {
+            throw new Error(`Historical ELF interpreter does not match ${target}.`);
+        }
+        interpreter = true;
+    }
+    if (!executable || !interpreter) throw new Error(`Missing executable segment or historical ELF interpreter: ${target}.`);
+}
+
+/** 核对新版 musl 二进制不依赖加载器或外部库；静态 PIE 的动态重定位表可保留。 */
+async function verifyStaticElf(handle, header) {
+    const { size, count, segments } = await executableSegments(handle, header);
     let executable = false;
     for (let index = 0; index < count; index++) {
         const segment = segments.subarray(index * 56, (index + 1) * 56);
@@ -58,7 +91,7 @@ async function verifyStaticElf(handle, header) {
 }
 
 /** 宿主可以校验其他平台的文件头，但不冒充目标平台原生运行验收。 */
-async function verifyExecutableTarget(file, target) {
+async function verifyExecutableTarget(file, target, tag = '') {
     if (!cnbTargets.includes(target)) throw new Error(`Unknown CNB target: ${target}.`);
     const handle = await openFile(file, 'r');
     let matches;
@@ -79,7 +112,10 @@ async function verifyExecutableTarget(file, target) {
         } else {
             matches = header.readUInt32BE() === 0x7f454c46 && header[4] === 2 && header[5] === 1
                 && header.readUInt16LE(18) === (arm ? 183 : 62);
-            if (matches) await verifyStaticElf(handle, header);
+            if (matches) {
+                if (tag === legacyTag) await verifyLegacyLinuxElf(handle, header, target);
+                else await verifyStaticElf(handle, header);
+            }
         }
     } finally { await handle.close(); }
     if (!matches) throw new Error(`tealc binary format or architecture does not match ${target}.`);
@@ -88,12 +124,12 @@ async function verifyExecutableTarget(file, target) {
 /** 新 CNB 合同中归档、内嵌元数据和实际二进制必须同时匹配固定目标及版本。 */
 async function verifyCnbToolchain(directory, target, tag) {
     const formats = JSON.parse(await readFile(path.join(directory, 'toolchain.json'), 'utf8'));
-    if (formats?.target !== cnbRustTarget(target) || formats?.buildVersion !== tag.slice('toolchain-v'.length)
+    if (formats?.target !== cnbRustTarget(target, tag) || formats?.buildVersion !== tag.slice('toolchain-v'.length)
         || (tag === legacyTag ? Object.hasOwn(formats, 'executableLayout') : formats?.executableLayout !== 'multicall-v1') || formats?.version !== 2) {
         throw new Error(`CNB toolchain metadata does not match ${tag} / ${target}.`);
     }
     const names = tag === legacyTag ? ['teal', 'teal-fmt', 'teal-lsp', 'teal-dap'] : ['tealc'];
-    for (const name of names) await verifyExecutableTarget(path.join(directory, name + (target.startsWith('win32-') ? '.exe' : '')), target);
+    for (const name of names) await verifyExecutableTarget(path.join(directory, name + (target.startsWith('win32-') ? '.exe' : '')), target, tag);
 }
 
 module.exports = { verifyExecutableTarget, verifyCnbToolchain };
