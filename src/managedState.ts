@@ -1,5 +1,5 @@
 import { isToolchainTarget, type ManagedToolchainTarget } from './platform';
-import { cnbAssetTarget, cnbTargets, sourceRepository, stableTag } from './cnbToolchainRelease.cjs';
+import { cnbAssetTarget, cnbTargets, sourceRepository, stableTag, legacyTag, legacySha } from './cnbToolchainRelease.cjs';
 
 export interface ManagedState {
     directory: string;
@@ -24,7 +24,8 @@ export function parseManagedState(value: unknown, hostTarget: ManagedToolchainTa
         || !/^[a-f0-9]{40}:[a-f0-9]{64}$/.test(state.artifactIdentity))) return undefined;
     if (state.cnbStaticAsset !== undefined && (state.repository !== sourceRepository || !state.artifactIdentity
         || !stableTag.test(state.release) || !cnbTargets.includes(state.target)
-        || state.cnbStaticAsset !== cnbAssetTarget(state.target))) return undefined;
+        || state.cnbStaticAsset !== cnbAssetTarget(state.target, state.release)
+        || (state.release === legacyTag && !state.artifactIdentity.startsWith(`${legacySha}:`)))) return undefined;
     return { directory: state.directory, release: state.release, target: state.target,
         ...(state.repository === undefined ? {} : { repository: state.repository }),
         ...(state.releaseId === undefined ? {} : { releaseId: state.releaseId }),

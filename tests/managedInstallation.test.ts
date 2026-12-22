@@ -1,3 +1,4 @@
+import distribution from '../src/toolchain-targets.json';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -11,7 +12,7 @@ import { currentManagedToolchainTarget, installManagedToolchain, loadManagedTool
 import { executableName, toolchainTargets } from '../src/platform';
 import { releaseAssetName } from '../src/toolchainDownloadCore';
 import { elfFixture, writeRuntimeFixture } from './helpers/toolchainFixture.cjs';
-import { cnbAssetTargets, cnbAssetTarget, cnbRustTarget } from '../src/cnbToolchainRelease.cjs';
+import { cnbAssetTargets, cnbAssetTarget, cnbRustTarget, legacySha } from '../src/cnbToolchainRelease.cjs';
 
 const target = currentManagedToolchainTarget();
 assert.ok(target, 'installation regressions require a supported native host');
@@ -102,8 +103,11 @@ test('same extension installs and refreshes successive CNB releases, preserving 
                 } else {
                     native = Buffer.from(elfFixture(arm ? 183 : 62));
                 }
+                const legacy = version === '0.7.0';
+                const executables = legacy ? ['teal', 'teal-fmt', 'teal-lsp', 'teal-dap'] : ['tealc'];
                 const resources: Record<string, string | Buffer> = {
-                    [windows ? 'tealc.exe' : 'tealc']: native, 'toolchain.json': JSON.stringify({ version: 2, buildVersion: version, target: cnbRustTarget(target), executableLayout: 'multicall-v1' }),
+                    ...Object.fromEntries(executables.map(name => [name + (windows ? '.exe' : ''), native])),
+                    'toolchain.json': JSON.stringify({ version: 2, buildVersion: version, target: cnbRustTarget(target), ...(legacy ? {} : { executableLayout: 'multicall-v1' }) }),
                     'LICENSE.txt': 'fixture license', 'NOTICE.txt': 'fixture notice', 'runtime/config/config.toml': marker,
                     ...Object.fromEntries(['data', 'device', 'net', 'system'].map(name => [`runtime/packages/${name}/package.toml`, marker])),
                 };
@@ -123,21 +127,22 @@ test('same extension installs and refreshes successive CNB releases, preserving 
                 const sha256 = digest(bytes);
                 const tag_name = `toolchain-v${version}`;
                 const buildId = 'build-1';
-                const artifacts = Object.fromEntries(cnbAssetTargets.map(platform => {
-                    const name = `teal-${version}-${cnbRustTarget(platform)}.${platform.startsWith('win32-') ? 'zip' : 'tar.gz'}`;
+                const targetMap = legacy ? distribution.targets : Object.fromEntries(cnbAssetTargets.map(platform => [platform, { rustTarget: cnbRustTarget(platform) }]));
+                const artifacts = Object.fromEntries(Object.entries(targetMap).map(([platform, { rustTarget }]) => {
+                    const name = `teal-${version}-${rustTarget}.${platform.startsWith('win32-') ? 'zip' : 'tar.gz'}`;
                     return [platform, { archiveName: name, archiveAsset: name, archiveSha256: sha256, receiptAsset: `teal-receipt-${platform}-${buildId}.json`, receiptSha256: sha256, pipelineId: `pipeline-${platform}` }];
                 }));
                 const assets = [...Object.values(artifacts).map(asset => ({ name: asset.archiveName, size: bytes.length })),
                     { name: `teal-manual-${version}.tar.gz`, size: 10 }];
-                const sourceSha = digest(Buffer.from(version)).slice(0, 40);
+                const sourceSha = legacy ? legacySha : digest(Buffer.from(version)).slice(0, 40);
                 return { bytes, body: { id: 'release-id', tag_name, assets },
                     git: { name: tag_name, commit: { id: sourceSha } },
                     annotations: [{ key: 'teal.toolchain.provenance', value: JSON.stringify({
-                        formatVersion: 2, repository: 'teal-si/teal-lang', refName: 'main', version, buildId, sha: sourceSha,
+                        formatVersion: 2, repository: 'teal-si/teal-lang', refName: legacy ? 'release' : 'main', version, buildId, sha: sourceSha,
                         verificationAsset: 'teal-verification-build-1.tar.gz', verificationSha256: sha256, verificationPipelineId: 'verify', artifacts,
                     }) }] };
             }
-            const first = await release('0.8.0');
+            const first = await release('0.7.0');
             const second = await release('0.9.0');
             let selected = first, denied = false, downloads = 0;
             t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
@@ -153,10 +158,10 @@ test('same extension installs and refreshes successive CNB releases, preserving 
                 return new Response(selected.bytes);
             });
             const ctx = context(root);
-            const options = { force: true, cnb: { readToken: async () => 'test-read-only', bundledVersion: 'toolchain-v0.8.0' } };
+            const options = { force: true, cnb: { readToken: async () => 'test-read-only', bundledVersion: 'toolchain-v0.7.0' } };
             const installed = await updateManagedToolchain(ctx, 'latest', target, options);
-            assert.equal(installed?.release, 'toolchain-v0.8.0');
-            assert.equal(installed?.cnbStaticAsset, cnbAssetTarget(target));
+            assert.equal(installed?.release, 'toolchain-v0.7.0');
+            assert.equal(installed?.cnbStaticAsset, cnbAssetTarget(target, 'toolchain-v0.7.0'));
             selected = second;
             const upgraded = await updateManagedToolchain(ctx, 'latest', target, options);
             assert.equal(upgraded?.release, 'toolchain-v0.9.0');

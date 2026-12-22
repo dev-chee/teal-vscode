@@ -1,5 +1,5 @@
 import { sha } from '../src/cnbToolchainRelease.cjs';
-export { sourceRepository, apiOrigin, cnbTargets, cnbAssetTargets, cnbAssetTarget, cnbRustTarget, cnbSourceAsset, sha, digest, stableVersion, stableTag, sourceClient, sourceAssets, resolveSource } from '../src/cnbToolchainRelease.cjs';
+export { sourceRepository, apiOrigin, cnbTargets, cnbAssetTargets, cnbAssetTargetsForTag, cnbAssetTarget, legacyTag, legacySha, cnbRustTarget, cnbSourceAsset, sha, digest, stableVersion, stableTag, sourceClient, sourceAssets, resolveSource } from '../src/cnbToolchainRelease.cjs';
 export const extensionRepository = 'teal-si/teal-vscode';
 const id = /^[a-zA-Z0-9_.-]{1,128}$/;
 

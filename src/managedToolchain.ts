@@ -218,7 +218,7 @@ async function installLocked(
     // 每次安装独立成代，避免修复同标签时删除仍被其他窗口或进程使用的目录。
     const finalDirectory = path.join(root, 'installations', `${target}-${installationId}`);
     const state: ManagedState = { directory: finalDirectory, release: tag, target, repository,
-        ...(artifactIdentity ? { artifactIdentity, cnbStaticAsset: cnbAssetTarget(target) } : { releaseId: githubRelease?.id }) };
+        ...(artifactIdentity ? { artifactIdentity, cnbStaticAsset: cnbAssetTarget(target, tag) } : { releaseId: githubRelease?.id }) };
     let retainedDirectories = new Set<string>();
     let publicationAttempted = false;
     let committed = false;

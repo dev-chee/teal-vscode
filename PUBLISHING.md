@@ -6,7 +6,7 @@
 
 1. 在 `package.json` 明确指定尚未上架的稳定插件版本，更新 `CHANGELOG.md`；插件版本和 Teal 版本分别管理。
 2. 打包从 `teal-si/teal-lang` 自动读取 CNB **Latest Release**，无需在插件源码里维护工具链版本。
-   一次打包核验标签来源、五个工具链包和手册附件后冻结同一个快照；来源不完整就失败，不回退到历史制品。
+   一次打包核验标签来源、工具链包和手册附件后冻结同一个快照；来源不完整就失败。正式 0.7.0 的兼容合同见下文。
    最终上架只回读本次打包记录的确切标签，即使打包期间上游又发了新版，也不会混入其他工具链。
 3. 推送经审核的提交到 CNB `main`。普通推送和标签不触发发布。只需制品时使用
    **「验收并打包 Teal VS Code 扩展」**；需要上架时明确选择 **「发布 Teal VS Code 扩展」**。
@@ -14,7 +14,7 @@
    `POST https://api.cnb.cool/teal-si/teal-vscode/-/build/start`，仅传
    `{"branch":"main","event":"api_trigger_extension_package"}` 或事件 `api_trigger_extension_release`；
    令牌需有 `repo-cnb-trigger:rw`。不要使用自定义配置、变量覆盖或旧提交。
-4. 流水线锁定当前提交，同时核对上游标签、提交、构建 ID、五个工具链摘要和附件。Linux x64 运行静态 musl 工具链的原生协议集成测试；
+4. 流水线锁定当前提交，同时核对上游标签、提交、构建 ID、所选工具链摘要和附件。Linux x64 运行静态 musl 工具链的原生协议集成测试；
    其他目标只验证并打包原生归档，不能据此宣布全平台原生测试通过。逐个回读 VSIX 的身份、平台、内置清单和文件摘要，
    把七个 VSIX 和回执存入本次 CNB 构建提交附件（30 天），在日志中输出文件名及 SHA-256。
 5. 正式发布任务使用同一流水线内的回执和文件再次验证后，上传到 `dev-chee.teal-vscode`。
@@ -34,7 +34,16 @@
 每个 Linux 归档只下载、解压一次，同架构分别打包两种 Marketplace 标识，包内来源记录相同 archive SHA-256、
 实际 Rust target 及规范资产目标。归档名、工具链元数据和 ELF 程序头必须共同满足新合约；拒绝带动态加载器、
 外部库或外部符号版本要求的 Linux 二进制，不以旧 GNU/Alpine 七目标来源冒充新发行。
-不重新编译 Teal，不含 Linux ARMv7 或 Intel macOS，不混用历史二进制。
+不重新编译 Teal，不发布 Linux ARMv7 或 Intel macOS 的 VSIX，不混用历史二进制。
+
+### 0.7.0 正式发行兼容
+
+插件 0.4.0 在上游 Latest Release 仍为 `toolchain-v0.7.0` 时允许使用原始九资产合同。
+仅接受正式标签指向的 `4cc3fe214517be2d92da518ab318ee6e339de216` 和 `release` 来源；核对九份归档、回执名称、摘要、标签与手册附件，
+只下载其中 Windows x64/ARM64、原 `alpine-x64`/`alpine-arm64` 静态 musl 和 macOS ARM64 五份归档。
+Linux 与 Alpine 共用各架构的原始 Alpine 资产，记录真实旧资产标识，四个独立工具入口全部通过格式、架构、静态链接与完整性校验。
+新版工具链仍必须满足五资产与 multicall 合同；自动更新发现新版后正常切换，不固定在 0.7.0。
+其他旧九资产、GNU 或错配归档仍拒绝。
 同版本已存在时，只接受从 Marketplace 回读后摘要完全相同的 VSIX；无法比对或发现不同内容就停下，
 不能用 `--skip-duplicate` 掩盖冲突。若仅部分平台上传成功，先保留原 CNB 构建 URL、ID、附件及摘要；
 只有保留相同构建工作区才可重试该发布阶段。若 CNB 重试不给原文件，由发布负责人核对冻结的附件后
@@ -55,7 +64,7 @@ pnpm run test:toolchain
 0.7.0 的独立语言发行包含四个 EXE（Unix 为四个可执行文件）、许可文件和标准包，
 并非旧桌面宿主发行。原生测试使用普通语言 CLI/DAP 合同，不传旧宿主的权限文件参数；
 单可执行文件 multicall 专属用例只在真实 multicall 工具链上验收。此路径只用于本地开发回归，
-不改变正式 CNB 打包的五资产来源、架构、静态链接、清单和摘要校验，不生成发布回执、不上架。
+不替代正式 CNB 打包的来源、架构、静态链接、清单和摘要校验，不生成发布回执、不上架。
 ### CNB 首次配置
 
 在私有的 `teal-si/teal-vscode-deploy-secrets` 仓库 `main` 上配置流水线引用的两个文件；

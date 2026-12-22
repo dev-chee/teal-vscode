@@ -1,7 +1,7 @@
 const { open: openFile, readFile } = require('node:fs/promises');
 const { Buffer } = require('node:buffer');
 const path = require('node:path');
-const { cnbTargets, cnbRustTarget } = require('./cnbToolchainRelease.cjs');
+const { cnbTargets, cnbRustTarget, legacyTag } = require('./cnbToolchainRelease.cjs');
 
 /** 有界读取 ELF 表；所有偏移必须对应实际归档中的字节。 */
 async function readRange(handle, size, offset, length) {
@@ -89,10 +89,11 @@ async function verifyExecutableTarget(file, target) {
 async function verifyCnbToolchain(directory, target, tag) {
     const formats = JSON.parse(await readFile(path.join(directory, 'toolchain.json'), 'utf8'));
     if (formats?.target !== cnbRustTarget(target) || formats?.buildVersion !== tag.slice('toolchain-v'.length)
-        || formats?.executableLayout !== 'multicall-v1' || formats?.version !== 2) {
+        || (tag === legacyTag ? Object.hasOwn(formats, 'executableLayout') : formats?.executableLayout !== 'multicall-v1') || formats?.version !== 2) {
         throw new Error(`CNB toolchain metadata does not match ${tag} / ${target}.`);
     }
-    await verifyExecutableTarget(path.join(directory, target.startsWith('win32-') ? 'tealc.exe' : 'tealc'), target);
+    const names = tag === legacyTag ? ['teal', 'teal-fmt', 'teal-lsp', 'teal-dap'] : ['tealc'];
+    for (const name of names) await verifyExecutableTarget(path.join(directory, name + (target.startsWith('win32-') ? '.exe' : '')), target);
 }
 
 module.exports = { verifyExecutableTarget, verifyCnbToolchain };

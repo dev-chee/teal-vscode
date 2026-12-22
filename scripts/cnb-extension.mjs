@@ -11,7 +11,7 @@ export { verifyExecutableTarget } from '../src/toolchainExecutableCore.cjs';
 import { validateToolchainArchiveListing, validateToolchainArchiveTypes, verifyToolchainDistribution } from '../src/toolchainDistributionCore.cjs';
 import { stageBundledToolchain } from './bundled-toolchain.mjs';
 import { retainPackages } from './cnb-artifacts.mjs';
-import { cnbTargets, cnbAssetTargets, cnbAssetTarget, cnbRustTarget, cnbSourceAsset, digest, extensionRepository, requireCnbContext, resolveSource, sourceClient, sourceRepository, stableTag, stableVersion } from './cnb-source.mjs';
+import { cnbTargets, cnbAssetTargetsForTag, cnbAssetTarget, legacyTag, cnbRustTarget, cnbSourceAsset, digest, extensionRepository, requireCnbContext, resolveSource, sourceClient, sourceRepository, stableTag, stableVersion } from './cnb-source.mjs';
 
 const output = path.resolve('target/cnb-vsix');
 const work = path.resolve('target/cnb-vsix-work');
@@ -35,7 +35,7 @@ export function releaseIdentity(source, target) {
     return {
         repository: `https://cnb.cool/${sourceRepository}`, target, release: source.tag,
         source: { kind: 'cnb', sha: source.sha, buildId: source.buildId, pipelineId: asset.pipelineId, archiveSha256: asset.sha256,
-            assetTarget: cnbAssetTarget(target), rustTarget: cnbRustTarget(target) },
+            assetTarget: cnbAssetTarget(target, source.tag), rustTarget: cnbRustTarget(target) },
     };
 }
 
@@ -123,8 +123,8 @@ export async function prepareSource(client, source, target, tar) {
     const verified = await verifyToolchainDistribution(path.join(contents, root.name), target);
     const file = path.join(verified, 'manifest.json');
     const manifest = JSON.parse(await readFile(file, 'utf8'));
-    if (!manifest.files.some(file => file.path === (target.startsWith('win32-') ? 'tealc.exe' : 'tealc'))) {
-        throw new Error('CNB requires the single-file tealc distribution.');
+    if (!manifest.files.some(file => file.path === ((source.tag === legacyTag ? 'teal' : 'tealc') + (target.startsWith('win32-') ? '.exe' : '')))) {
+        throw new Error('CNB requires the executable layout declared for this release.');
     }
     await verifyCnbToolchain(verified, target, source.tag);
     await rm(archive);
@@ -154,10 +154,10 @@ export async function createVerifiedVsix({ verified, manifest }, source, target,
 }
 
 /** 每个规范资产只能准备一次，按宿主生成对应的一个或两个 VSIX。 */
-export async function visitSourceGroups(prepare, visit) {
-    for (const assetTarget of cnbAssetTargets) {
+export async function visitSourceGroups(prepare, visit, tag = '') {
+    for (const assetTarget of cnbAssetTargetsForTag(tag)) {
         const prepared = await prepare(assetTarget);
-        for (const target of cnbTargets.filter(target => cnbAssetTarget(target) === assetTarget)) {
+        for (const target of cnbTargets.filter(target => cnbAssetTarget(target, tag) === assetTarget)) {
             await visit(prepared, target, assetTarget);
         }
     }
@@ -173,7 +173,7 @@ async function pack(source, client, version, head, buildId) {
     await visitSourceGroups(async assetTarget => {
         const tar = process.platform === 'win32' || process.platform === 'darwin' ? 'tar' : 'bsdtar';
         const { verified, manifest } = await prepareSource(client, source, assetTarget, tar);
-        if (assetTarget === `${process.platform}-${process.arch}` && assetTarget === 'linux-x64') {
+        if (`${process.platform}-${process.arch}` === 'linux-x64' && assetTarget === cnbAssetTarget('linux-x64', source.tag)) {
             run('scripts/test.mjs', ['--toolchain'], { ...process.env, TEAL_TOOLCHAIN_PATH: verified,
                 TEAL_PACKAGE_PATHS: path.join(verified, 'runtime', 'packages') });
         }
@@ -182,7 +182,7 @@ async function pack(source, client, version, head, buildId) {
         const file = path.join(output, packageName(version, target));
         files[target] = await createVerifiedVsix(prepared, source, target, version, file, expectedExtension);
         console.log(`Verified ${target} from ${assetTarget}: ${files[target]}`);
-    });
+    }, source.tag);
     await writeFile(receipt, JSON.stringify({ formatVersion: 1, head, buildId, version, source, files }, null, 2) + '\n', { flag: 'wx' });
 }
 

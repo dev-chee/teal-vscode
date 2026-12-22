@@ -6,7 +6,7 @@ const { createHash } = require('node:crypto');
 const path = require('node:path');
 const distribution = require('./toolchain-targets.json');
 const { MULTICALL_LAYOUT, readExecutableLayout } = require('./toolchainLayout.cjs');
-const { cnbAssetTarget, cnbRustTarget, cnbTargets } = require('./cnbToolchainRelease.cjs');
+const { cnbAssetTarget, cnbRustTarget, cnbTargets, legacyTag, legacySha } = require('./cnbToolchainRelease.cjs');
 const { verifyCnbToolchain } = require('./toolchainExecutableCore.cjs');
 // 同一份完整性清单覆盖所有工具入口。
 const companionTools = ['teal-fmt', 'teal-lsp', 'teal-dap'];
@@ -288,7 +288,8 @@ async function readToolchainIdentity(directory, target) {
         && cnbTargets.includes(target);
     // 已安装的七目标 CNB VSIX 保留原离线身份；新五资产 VSIX 必须记录规范资产和实际 musl 目标。
     const newCnbContract = cnb && (source.assetTarget !== undefined || source.rustTarget !== undefined);
-    if (newCnbContract && (source.assetTarget !== cnbAssetTarget(target) || source.rustTarget !== cnbRustTarget(target))) {
+    if (newCnbContract && (source.assetTarget !== cnbAssetTarget(target, identity.release) || source.rustTarget !== cnbRustTarget(target)
+        || (identity.release === legacyTag && source.sha !== legacySha))) {
         throw new Error('CNB bundled toolchain asset target does not match the extension host.');
     }
     if (identity?.target !== target || !published && !gitlab && !cnb) {

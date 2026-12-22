@@ -9,7 +9,7 @@ import test from 'node:test';
 import { ZipFile } from 'yazl';
 import { retainPackages } from './cnb-artifacts.mjs';
 import { marketplaceTargets, pendingUploads, releaseIdentity, verifyExecutableTarget, verifyPackagedVsix, visitSourceGroups } from './cnb-extension.mjs';
-import { cnbTargets, cnbAssetTargets, cnbSourceAsset, cnbRustTarget, requireCnbContext, resolveSource, sourceAssets, sourceClient } from './cnb-source.mjs';
+import { cnbTargets, cnbAssetTargets, cnbAssetTargetsForTag, cnbSourceAsset, cnbRustTarget, legacyTag, legacySha, requireCnbContext, resolveSource, sourceAssets, sourceClient } from './cnb-source.mjs';
 import { elfFixture } from '../tests/helpers/toolchainFixture.cjs';
 import { verifyCnbToolchain } from '../src/toolchainExecutableCore.cjs';
 
@@ -258,5 +258,59 @@ test('CNB retains verified packages and does not send a write token to presigned
         } };
         assert.equal(await retainPackages(options), hash);
         assert.equal(await retainPackages(options), hash);
+    } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+test('only the exact published 0.7.0 snapshot may use the historical nine-asset contract', async () => {
+    const targets = JSON.parse(await readFile(new URL('../src/toolchain-targets.json', import.meta.url), 'utf8')).targets;
+    const make = () => {
+        const f = fixture();
+        f.gitTag = { name: legacyTag, commit: { id: legacySha } };
+        f.provenance = { ...f.provenance, version: '0.7.0', sha: legacySha, refName: 'release', artifacts: {} };
+        f.release = { ...f.release, tag_name: legacyTag, tag_commitish: legacyTag, assets: [] };
+        for (const [target, { rustTarget }] of Object.entries(targets)) {
+            const name = `teal-0.7.0-${rustTarget}.${target.startsWith('win32-') ? 'zip' : 'tar.gz'}`;
+            f.provenance.artifacts[target] = { archiveName: name, archiveAsset: name, archiveSha256: fileHash,
+                receiptAsset: `teal-receipt-${target}-run-1.json`, receiptSha256: fileHash, pipelineId: `worker-${target}` };
+            f.release.assets.push({ name, size: 40, hash_algo: 'sha256', hash_value: fileHash });
+        }
+        f.release.assets.push({ name: 'teal-manual-0.7.0.tar.gz', size: 15 });
+        f.resolve = () => sourceAssets(legacyTag, f.gitTag, [{ key: 'teal.toolchain.provenance', value: JSON.stringify(f.provenance) }], f.release);
+        return f;
+    };
+    const source = make().resolve();
+    assert.deepEqual(Object.keys(source.assets), cnbAssetTargetsForTag(legacyTag));
+    for (const arch of ['x64', 'arm64']) {
+        assert.equal(cnbSourceAsset(source, `linux-${arch}`), cnbSourceAsset(source, `alpine-${arch}`));
+        assert.equal(releaseIdentity(source, `linux-${arch}`).source.assetTarget, `alpine-${arch}`);
+        assert.match(cnbSourceAsset(source, `linux-${arch}`).name, /linux-musl/);
+    }
+    for (const change of [
+        f => { f.provenance.sha = f.gitTag.commit.id = head; },
+        f => { f.provenance.refName = 'main'; },
+        f => { delete f.provenance.artifacts['linux-armhf']; },
+        f => { f.provenance.artifacts['alpine-x64'] = f.provenance.artifacts['linux-x64']; },
+        f => { f.release.assets = f.release.assets.filter(a => !a.name.includes('i686') && !a.name.includes('armv7')); },
+        f => { f.release.assets[0].hash_value = 'e'.repeat(64); },
+    ]) { const bad = make(); change(bad); assert.throws(bad.resolve); }
+    const groups = [], packages = [];
+    await visitSourceGroups(async asset => { groups.push(asset); return asset; }, async (asset, target) => {
+        packages.push(target); assert.equal(asset, releaseIdentity(source, target).source.assetTarget);
+    }, legacyTag);
+    assert.deepEqual(groups, cnbAssetTargetsForTag(legacyTag));
+    assert.deepEqual(packages.sort(), [...cnbTargets].sort());
+});
+
+test('0.7.0 legacy layout verifies all four static executables for both Linux hosts', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'teal-cnb-070-static-'));
+    try {
+        await writeFile(path.join(root, 'toolchain.json'), JSON.stringify({ version: 2, buildVersion: '0.7.0', target: cnbRustTarget('linux-x64') }));
+        for (const name of ['teal', 'teal-fmt', 'teal-lsp', 'teal-dap']) await writeFile(path.join(root, name), elfFixture(62));
+        await verifyCnbToolchain(root, 'linux-x64', legacyTag);
+        await verifyCnbToolchain(root, 'alpine-x64', legacyTag);
+        await writeFile(path.join(root, 'teal-dap'), elfFixture(62, 3));
+        await assert.rejects(verifyCnbToolchain(root, 'linux-x64', legacyTag), /interpreter/);
+        await assert.rejects(verifyCnbToolchain(root, 'linux-x64', tag), /metadata/);
     } finally { await rm(root, { recursive: true, force: true }); }
 });
