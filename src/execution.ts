@@ -6,6 +6,7 @@ import { runArguments } from './configuration';
 import { isLocalTealDocument, saveDocument } from './documents';
 import { Reporter } from './reporting';
 import { packagePathOverrides } from './toolchainRuntime';
+import { isLanguageCli } from './toolchain';
 
 async function sourceFile(uri?: vscode.Uri): Promise<vscode.TextDocument> {
     requireExecution();
@@ -82,11 +83,16 @@ export class DebugAdapter implements vscode.DebugAdapterDescriptorFactory {
             const { command, args, cli } = await toolInvocation('teal-dap', resource);
             validateToolchainLaunchOptions(session.configuration, cli);
             const env = await packagePathOverrides(cli);
+            const cwd = session.configuration.cwd ?? session.workspaceFolder?.uri.fsPath ?? path.dirname(command);
             requireExecution();
-            return new vscode.DebugAdapterExecutable(command, args, {
-                cwd: session.configuration.cwd ?? session.workspaceFolder?.uri.fsPath ?? path.dirname(command),
-                ...(env ? { env } : {}),
-            });
+            const packagePath = env?.TEAL_PACKAGE_PATHS ?? process.env.TEAL_PACKAGE_PATHS;
+            if (session.configuration.request === 'launch' && !isLanguageCli(cli) && packagePath !== undefined) {
+                const { LegacyDebugAdapter } = await import('./legacyDebugAdapter.js');
+                requireExecution();
+                return new vscode.DebugAdapterInlineImplementation(new LegacyDebugAdapter(command, args, cwd, packagePath,
+                    message => this.reporter.output.appendLine(message)));
+            }
+            return new vscode.DebugAdapterExecutable(command, args, { cwd, ...(env ? { env } : {}) });
         });
     }
 }
